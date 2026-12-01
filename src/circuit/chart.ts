@@ -96,7 +96,12 @@ function defaultName(p: Part): string {
       return t_('경광등', 'Signal tower');
     case 'r_motor2s':
     case 'r_motor1':
+    case 'r_dcmotor':
       return t_('전동기', 'Motor');
+    case 'r_soft':
+      return t_('소프트 스타터', 'Soft starter');
+    case 'r_pot':
+      return t_('볼륨', 'Potentiometer');
     case 'r_tank':
       return t_('수조', 'Tank');
     case 'r_tc':
@@ -225,6 +230,29 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
   // 타이머: 코일과 한시 접점 (+ 처음 한 번의 지연 치수선)
   for (const tr of res.tracks.filter((t) => t.kind === 'timerCoil' || t.kind === 'timerOut')) {
     const p = tr.part;
+    if (p.type === 'r_soft') {
+      // 소프트 스타터: 운전 신호 · 기동 완료 (TOR), 운전 신호 칸 뒤에 출력 전압 (%) 을 기동 시간 동안 40 → 100 % 로
+      const name = nameOf(c, keyTag(tr), p);
+      if (tr.kind === 'timerOut') {
+        out.push(bit(tr, 'internal', G.timer, { address: `${tr.tag}.TOR`, name: `${name} ${t_('기동 완료 (13-14)', 'top of ramp (13-14)')}` }));
+        continue;
+      }
+      out.push(bit(tr, 'internal', G.timer, { name: `${name} ${t_('운전 신호 (A1-A2)', 'run signal (A1-A2)')}` }));
+      const ramp = Math.max(0, p.preset ?? 5000);
+      const coil = pts(tr);
+      const v: WavePoint[] = [{ t: 0, v: 0 }];
+      coil.forEach((q, i) => {
+        if (i === 0 && q.v === 0) return;
+        const end = coil[i + 1]?.t ?? until;
+        if (q.v === 1) {
+          v.push({ t: q.t + 0.001, v: 40 });
+          if (q.t + ramp < end) v.push({ t: q.t + ramp, v: 100 });
+          else v.push({ t: end, v: Math.round((40 + (60 * (end - q.t)) / Math.max(1, ramp)) * 10) / 10 });
+        } else v.push({ t: q.t, v: 0 });
+      });
+      out.push({ ...bit(tr, 'internal', G.timer, { address: `${tr.tag}.V`, name: `${name} ${t_('출력 전압 (%)', 'output voltage (%)')}` }), kind: 'analog', points: normalize(v, 'analog', 0), analogMin: 0, analogMax: 100, unit: '%' });
+      continue;
+    }
     const time = timerText(p);
     const name = nameOf(c, keyTag(tr), p);
     if (tr.kind === 'timerCoil') {
@@ -366,6 +394,9 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
       else out.push(bit(tr, 'output', G.out, { points: normalize(p.map((q) => ({ t: q.t, v: q.v === '0' ? 0 : 1 })), 'bit', 0), onLabel: p.some((q) => q.v === 'REV') ? rev : t_('운전', 'RUN'), offLabel: t_('정지', 'STOP') }));
     } else out.push(bit(tr, 'output', G.out, tr.part.type === 'lamp' || tr.part.type === 'r_lamp' || tr.part.type === 'r_light' ? { onLabel: t_('점등', 'ON'), offLabel: t_('소등', 'OFF') } : {}));
   }
+  // 볼륨: 손잡이 자리 (%)
+  for (const tr of res.tracks.filter((t) => t.kind === 'pot'))
+    out.push({ ...bit(tr, 'input', G.op, { address: `${tr.tag}.%`, name: `${nameOf(c, keyTag(tr), tr.part)} (%)` }), kind: 'analog', points: normalize(tr.points.filter((q) => q.t <= until + 1e-9), 'analog', 0), analogMin: 0, analogMax: 100, unit: '%' });
   // 경광등: 단마다 (적 · 황 · 녹 · 부저)
   for (const tr of res.tracks.filter((t) => t.kind === 'tower')) {
     const tier = [t_('적색', 'red'), t_('황색', 'amber'), t_('녹색', 'green'), t_('부저', 'buzzer')][tr.idx!];

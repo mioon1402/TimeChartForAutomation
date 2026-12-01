@@ -1828,6 +1828,154 @@ function motor1Reverse(): Circuit {
   return c;
 }
 
+// ───────────────────── 인버터 볼륨 속도 제어 ─────────────────────
+
+/**
+ * 인버터 + 볼륨 (아날로그 속도): VR1 의 1 · 2 · 3 → 인버터 5 · 2 · 10. 운전 SS1 (STF-SD) 이 닫히면 볼륨 자리 × 60 Hz 로 가 · 감속 (0 ↔ 60 Hz 5초)
+ */
+function vfdPot(): Circuit {
+  const b = new Builder();
+  const T = (pole: 'L1' | 'L2' | 'L3' | 'PE', x: number) => b.part('r_term', x, 0, '', { pole });
+  const [t1, t2, t3, tPE] = [T('L1', 2), T('L2', 4), T('L3', 6), T('PE', 10)];
+  const mccb = b.part('r_mcb3', 4, 6, 'MCCB', { name: tr('인버터 전원', 'Inverter supply'), amps: 10 });
+  const inv = b.part('r_vfd', 14, 22, 'INV1', { name: tr('팬', 'Fan'), spec: tr('3상 380V 0.75kW', '3-phase 380V 0.75kW') });
+  const m1 = b.part('r_motor3', 8, 38, 'M1', { name: tr('팬 전동기', 'Fan motor') });
+  const ss = b.part('r_ss', 18, 40, 'SS1', { name: tr('운전', 'Run') });
+  const vr = b.part('r_pot', 34, 22, 'VR1', { name: tr('속도', 'Speed'), pct: 50 });
+  b.part('text', 0, -5, '', { text: tr('인버터 볼륨 속도: 볼륨 1 · 2 · 3 → 인버터 5 · 2 · 10, 운전 SS1 (STF-SD). 속도 = 볼륨 자리 × 60 Hz', 'Inverter speed pot: pot 1, 2, 3 → inverter 5, 2, 10; run SS1 (STF-SD); speed = knob × 60 Hz') });
+  routeNets(b, 'vfd-pot', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [t1, ''], [mccb, '1']);
+    net('black', [t2, ''], [mccb, '3']);
+    net('grey', [t3, ''], [mccb, '5']);
+    net('brown', [mccb, '2'], [inv, 'R/L1']);
+    net('black', [mccb, '4'], [inv, 'S/L2']);
+    net('grey', [mccb, '6'], [inv, 'T/L3']);
+    net('brown', [inv, 'U'], [m1, 'U']);
+    net('black', [inv, 'V'], [m1, 'V']);
+    net('grey', [inv, 'W'], [m1, 'W']);
+    net('gy', [tPE, ''], [inv, 'PE'], [m1, 'PE']);
+    net('white', [inv, 'SD'], [ss, '23']);
+    net('white', [ss, '24'], [inv, 'STF']);
+    // 볼륨: 1 → 5 (공통), 2 → 2 (신호), 3 → 10 (+5V)
+    net('white', [vr, '1'], [inv, '5']);
+    net('white', [vr, '2'], [inv, '2']);
+    net('white', [vr, '3'], [inv, '10']);
+    return nets;
+  });
+  b.op(1000, 'SS1', 'on', tr('운전 (볼륨 50% → 30 Hz)', 'Run (pot 50% → 30 Hz)'));
+  b.ops.push({ id: uid('op'), wait: 5000, tag: 'VR1', action: 'set', value: 100, hold: 0, note: tr('볼륨 끝까지 (60 Hz)', 'Pot to max (60 Hz)') });
+  b.ops.push({ id: uid('op'), wait: 6000, tag: 'VR1', action: 'set', value: 20, hold: 0, note: tr('볼륨 20% (12 Hz)', 'Pot 20% (12 Hz)') });
+  b.op(6000, 'SS1', 'off', tr('정지', 'Stop'));
+  const c = b.done();
+  c.duration = 22000;
+  return c;
+}
+
+// ───────────────────── 소프트 스타터 (펌프) ─────────────────────
+
+/**
+ * 소프트 스타터: MCCB → 라인 접촉기 MC1 → 소프트 스타터 SST1 → THR1 → 펌프 M1.
+ * 기동 PB1 → MC1 자기유지 → MC1 과 함께 SST1 A1 (운전 신호) → 6초 동안 전압을 올려 기동, 다 오르면 13-14 → 기동 완료등 GL1
+ */
+function softStart(): Circuit {
+  const b = new Builder();
+  const T = (pole: 'L1' | 'L2' | 'L3' | 'N' | 'PE', x: number) => b.part('r_term', x, 0, '', { pole });
+  const [t1, t2, t3, tN, tPE] = [T('L1', 2), T('L2', 4), T('L3', 6), T('N', 8), T('PE', 10)];
+  const mccb = b.part('r_mcb3', 4, 6, 'MCCB', { name: tr('펌프 전원', 'Pump supply'), amps: 30 });
+  const f1 = b.part('r_fuse', 16, 6, 'F1', { name: tr('조작 회로', 'Control'), amps: 2 });
+  const mc = b.part('r_mc', 5, 20, 'MC1', { name: tr('라인 접촉기', 'Line contactor'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const sst = b.part('r_soft', 4, 34, 'SST1', { name: tr('펌프 기동', 'Pump start'), preset: 6000 });
+  const thr = b.part('r_thr', 4, 48, 'THR1', { name: tr('과부하', 'Overload') });
+  const m1 = b.part('r_motor3', 4, 60, 'M1', { name: tr('펌프 11 kW', 'Pump 11 kW'), spec: 'AC 380V 11kW', watt: 11000 });
+  const pb0 = b.part('r_pb', 28, 8, 'PB0', { name: tr('정지', 'Stop'), color: 'red' });
+  const pb1 = b.part('r_pb', 34, 8, 'PB1', { name: tr('기동', 'Start'), color: 'green' });
+  const rl = b.part('r_lamp', 42, 12, 'RL1', { name: tr('운전', 'Running'), color: 'red' });
+  const gl = b.part('r_lamp', 48, 12, 'GL1', { name: tr('기동 완료', 'Start complete'), color: 'green' });
+  b.part('text', 0, -5, '', { text: tr('소프트 스타터: 기동 버튼 → 라인 접촉기 · 소프트 스타터 운전 신호 → 6초 동안 전압을 올려 펌프 기동 (기동 전류 · 수격 줄임) → 기동 완료 (13-14)', 'Soft starter: start → line contactor and soft-starter run signal → 6 s voltage ramp (less inrush, no water hammer) → top-of-ramp (13-14)') });
+  routeNets(b, 'soft-start', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [t1, ''], [mccb, '1']);
+    net('black', [t2, ''], [mccb, '3']);
+    net('grey', [t3, ''], [mccb, '5']);
+    net('brown', [mccb, '2'], [mc, '1/L1'], [f1, '1']);
+    net('black', [mccb, '4'], [mc, '3/L2']);
+    net('grey', [mccb, '6'], [mc, '5/L3']);
+    net('brown', [mc, '2/T1'], [sst, '1/L1']);
+    net('black', [mc, '4/T2'], [sst, '3/L2']);
+    net('grey', [mc, '6/T3'], [sst, '5/L3']);
+    net('brown', [sst, '2/T1'], [thr, '1/L1']);
+    net('black', [sst, '4/T2'], [thr, '3/L2']);
+    net('grey', [sst, '6/T3'], [thr, '5/L3']);
+    net('brown', [thr, '2/T1'], [m1, 'U']);
+    net('black', [thr, '4/T2'], [m1, 'V']);
+    net('grey', [thr, '6/T3'], [m1, 'W']);
+    net('gy', [tPE, ''], [m1, 'PE']);
+    // 조작: F1 → THR 95-96 → 정지 PB0 (b) → 기동 PB1 (a) ∥ MC1 13-14 → MC1 코일 · SST1 운전 신호 · 운전등
+    net('red', [f1, '2'], [thr, '95'], [sst, '13']);
+    net('red', [thr, '96'], [pb0, '11']);
+    net('red', [pb0, '12'], [pb1, '23'], [mc, '13NO']);
+    net('red', [pb1, '24'], [mc, '14NO'], [mc, 'A1'], [sst, 'A1'], [rl, 'X1']);
+    net('red', [sst, '14'], [gl, 'X1']);
+    net('blue', [tN, ''], [mc, 'A2'], [sst, 'A2'], [rl, 'X2'], [gl, 'X2']);
+    return nets;
+  });
+  b.op(1000, 'PB1', 'press', tr('기동', 'Start'));
+  b.op(11000, 'PB0', 'press', tr('정지', 'Stop'));
+  const c = b.done();
+  c.duration = 16000;
+  return c;
+}
+
+// ───────────────────── 직류 모터 정 · 역 (릴레이로 극성 바꾸기) ─────────────────────
+
+/**
+ * 직류 24V 기어드 모터 정 · 역: 각형 4c 릴레이 X1 (정) · X2 (역) 가 극성을 바꾼다.
+ * X1: 9-5 → + 에 +24V, 10-6 → − 에 0V. X2: 9-5 → − 에 +24V, 10-6 → + 에 0V. 11-7 = 자기유지, 12-4 (b) = 서로의 인터록.
+ * 릴레이 코일마다 서지 흡수 다이오드 (K 가 + 쪽)
+ */
+function dcMotorRev(): Circuit {
+  const b = new Builder();
+  const tP = b.part('r_term', 2, 0, '', { pole: '+24V' });
+  const t0 = b.part('r_term', 6, 0, '', { pole: '0V' });
+  const f1 = b.part('r_fuse', 2, 8, 'F1', { name: tr('직류 24V', '24 V DC'), amps: 3 });
+  const pb0 = b.part('r_pb', 14, 8, 'PB0', { name: tr('정지', 'Stop'), color: 'red' });
+  const pb1 = b.part('r_pb', 20, 8, 'PB1', { name: tr('정회전', 'Forward'), color: 'green' });
+  const pb2 = b.part('r_pb', 26, 8, 'PB2', { name: tr('역회전', 'Reverse'), color: 'yellow' });
+  const x1 = b.part('r_my4', 14, 26, 'X1', { name: tr('정회전', 'Forward'), spec: 'DC 24V' });
+  const x2 = b.part('r_my4', 30, 26, 'X2', { name: tr('역회전', 'Reverse'), spec: 'DC 24V' });
+  const d1 = b.part('r_diode', 20, 36, 'D1', { name: tr('X1 서지', 'X1 surge') });
+  const d2 = b.part('r_diode', 36, 36, 'D2', { name: tr('X2 서지', 'X2 surge') });
+  const m1 = b.part('r_dcmotor', 24, 46, 'M1', { name: tr('컨베이어 (DC 24V 30 W)', 'Conveyor (24 V DC 30 W)') });
+  b.part('text', 0, -5, '', { text: tr('직류 모터 정 · 역: 릴레이 X1 · X2 가 모터의 + · − 극성을 바꾼다. b접점 인터록 (함께 붙으면 전원 단락), 코일마다 다이오드', 'DC motor forward / reverse: relays X1, X2 swap the motor polarity; NC interlocks (together they short the supply); a diode across each coil') });
+  routeNets(b, 'dc-motor-rev', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('red', [tP, ''], [f1, '1']);
+    net('red', [f1, '2'], [pb0, '11'], [x1, '9'], [x2, '9']);
+    net('red', [pb0, '12'], [pb1, '23'], [x1, '11'], [pb2, '23'], [x2, '11']);
+    // 정: PB1 ∥ X1 11-7 → X2 12-4 (b) → X1 코일 13 (+)
+    net('red', [pb1, '24'], [x1, '7'], [x2, '12']);
+    net('red', [x2, '4'], [x1, '13'], [d1, 'K']);
+    // 역: PB2 ∥ X2 11-7 → X1 12-4 (b) → X2 코일 13 (+)
+    net('red', [pb2, '24'], [x2, '7'], [x1, '12']);
+    net('red', [x1, '4'], [x2, '13'], [d2, 'K']);
+    // 모터: + ← X1 5 (+24V) · X2 6 (0V), − ← X1 6 (0V) · X2 5 (+24V)
+    net('white', [x1, '5'], [x2, '6'], [m1, '+']);
+    net('white', [x1, '6'], [x2, '5'], [m1, '-']);
+    net('blue', [t0, ''], [x1, '10'], [x2, '10'], [x1, '14'], [x2, '14'], [d1, 'A'], [d2, 'A']);
+    return nets;
+  });
+  b.op(1000, 'PB1', 'press', tr('정회전', 'Forward'));
+  b.op(2000, 'PB2', 'press', tr('역 버튼 (인터록으로 무시)', 'Reverse button (ignored, interlock)'));
+  b.op(2000, 'PB0', 'press', tr('정지', 'Stop'));
+  b.op(1000, 'PB2', 'press', tr('역회전', 'Reverse'));
+  b.op(3000, 'PB0', 'press', tr('정지', 'Stop'));
+  return b.done();
+}
+
 // ───────────────────── 계단 조명: 세 곳의 푸시버튼 + 임펄스 릴레이 ─────────────────────
 
 /**
@@ -2615,6 +2763,9 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'water-supply': 'motor',
   'motor-2speed': 'motor',
   'motor1-rev': 'motor',
+  'vfd-pot': 'motor',
+  'soft-start': 'motor',
+  'dc-motor-rev': 'panel',
   'pid-learn': 'temp',
   'freezer-defrost': 'temp',
   'water-heater': 'temp',
@@ -2691,6 +2842,24 @@ export function circuitExamples(): CircuitExample[] {
       name: tr('단상 가역 모터: 정 · 역 운전 (콘덴서형 · 인터록)', 'Single-phase reversible motor: forward / reverse (interlocked)'),
       desc: tr('기어드 모터 90 W: C → N, 정 접촉기 → A, 역 접촉기 → B. 접촉기 b접점 인터록, 정 · 역 표시등', 'Geared motor 90 W: C → N, forward contactor → A, reverse → B; NC interlocks and lamps'),
       build: motor1Reverse,
+    },
+    {
+      id: 'vfd-pot',
+      name: tr('인버터 볼륨 속도 제어 (아날로그 10 · 2 · 5)', 'Inverter speed by potentiometer (analog 10/2/5)'),
+      desc: tr('볼륨 1 · 2 · 3 → 인버터 5 · 2 · 10. 운전 셀렉터를 켜면 볼륨 자리 × 60 Hz 로 가 · 감속, 볼륨을 돌리면 따라감', 'Pot 1, 2, 3 → inverter 5, 2, 10; the drive follows knob × 60 Hz'),
+      build: vfdPot,
+    },
+    {
+      id: 'soft-start',
+      name: tr('소프트 스타터 펌프 기동 (기동 완료 표시)', 'Soft-starter pump (top-of-ramp lamp)'),
+      desc: tr('라인 접촉기 → 소프트 스타터 → THR → 펌프 11 kW. 기동 버튼으로 6초 동안 전압을 올려 기동, 다 오르면 기동 완료등', 'Line contactor → soft starter → overload → 11 kW pump; a 6 s voltage ramp, then the top-of-ramp lamp'),
+      build: softStart,
+    },
+    {
+      id: 'dc-motor-rev',
+      name: tr('직류 모터 정 · 역 (릴레이로 극성 바꾸기 · 다이오드)', 'DC motor forward / reverse (polarity relays, diodes)'),
+      desc: tr('각형 4c 릴레이 두 대가 DC 24V 모터의 + · − 를 바꿔 정 · 역, b접점 인터록, 코일마다 서지 흡수 다이오드', 'Two 4-pole relays swap the 24 V motor polarity; NC interlocks and a surge diode on each coil'),
+      build: dcMotorRev,
     },
     {
       id: 'water-supply',

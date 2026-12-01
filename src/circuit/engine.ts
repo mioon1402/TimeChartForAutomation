@@ -208,7 +208,7 @@ export interface HmiButton {
   toggle: boolean;
 }
 
-export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower';
+export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower' | 'pot';
 
 export interface Track {
   key: string;
@@ -272,11 +272,13 @@ export class CircuitModel {
   /** 3상 변압기: 1차 (H1 H2 H3) 에 특고압 세 상이 다 닿으면 2차 (X1 X2 X3 = L1 L2 L3, X0 = N) 가 전원이 된다 */
   readonly trList: { part: Part; h: number[]; x: number[]; x0: number }[] = [];
   /** 인버터: 전원 R S T, 출력 U V W, 입력 STF STR RH RM RL 과 공통 SD (단자 넷) */
-  readonly vfdList: { part: Part; tag: string; rst: number[]; uvw: number[]; ins: number[]; sd: number }[] = [];
+  readonly vfdList: { part: Part; tag: string; rst: number[]; uvw: number[]; ins: number[]; sd: number; ana: [number, number, number] }[] = [];
   /** 임펄스 (래칭) 릴레이 기호: 코일 펄스마다 접점이 바뀌어 유지된다 */
   readonly impTags = new Set<string>();
   /** 수조: 전극봉 높이 · 급수 · 배수 기기 · 속도 (%/s) */
   readonly tankDef = new Map<string, TankDef>();
+  /** 볼륨: 양 끝 (1 · 3) 과 와이퍼 (2) 넷, 처음 손잡이 자리 (%) */
+  readonly potDef = new Map<string, { part: Part; ends: [number, number]; wiper: number; pct0: number }>();
   /** 경광등: 공통 COM 넷과 단마다 (R · Y · G · BZ) 넷 */
   readonly towers: { part: Part; tag: string; com: number; tiers: number[] }[] = [];
   /** 플로트리스 릴레이: 전극 단자 E1 · E2 · E3 넷 */
@@ -310,12 +312,15 @@ export class CircuitModel {
       if (!this.tagLabel.has(tag)) this.tagLabel.set(tag, p.tag.trim() || PARTS[p.type].prefix || '?');
       if (!this.mainPart.has(tag)) this.mainPart.set(tag, p);
       const def = PARTS[p.type];
-      if (p.type === 'timer' || p.type === 'r_timer8') {
+      if (p.type === 'timer' || p.type === 'r_timer8' || p.type === 'r_soft') {
+        // 소프트 스타터도 타이머처럼: 운전 신호 (A1-A2) = 코일, 기동 시간 = 설정 시간, 기동 완료 (TOR 13-14) = 한시 접점
         setKind(tag, 'timer', p);
         push(this.timerParts, tag, p.id);
         if (!this.timerDef.has(tag)) {
-          const preset = Math.max(0, p.preset ?? 3000);
-          this.timerDef.set(tag, { mode: p.timerMode ?? 'on', preset, off: p.timerMode === 'flicker' && p.presetOff && p.presetOff > 0 ? p.presetOff : preset });
+          const soft = p.type === 'r_soft';
+          const preset = Math.max(0, p.preset ?? (soft ? 5000 : 3000));
+          const mode = soft ? 'on' : (p.timerMode ?? 'on');
+          this.timerDef.set(tag, { mode, preset, off: mode === 'flicker' && p.presetOff && p.presetOff > 0 ? p.presetOff : preset });
         }
       } else if (p.type === 'r_counter') {
         setKind(tag, 'counter', p);
@@ -382,7 +387,7 @@ export class CircuitModel {
             this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: false, always: false, al: true });
             return;
           }
-          this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: p.type === 'r_thermo' ? !!p.ncOut : def.polesNc?.[k] ?? !!def.nc, always, inst: (p.type === 'r_timer8' && !!p.inst13 && k < 2) || ((p.type === 'no' || p.type === 'nc') && !!p.inst13), ...(p.type === 'r_ss3' ? { sel: k === 0 ? (-1 as const) : (1 as const) } : p.type === 'sw_no' && p.sel ? { sel: p.sel } : {}) });
+          this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: p.type === 'r_thermo' ? !!p.ncOut : def.polesNc?.[k] ?? !!def.nc, always, inst: (p.type === 'r_timer8' && !!p.inst13 && k < 2) || ((p.type === 'no' || p.type === 'nc') && !!p.inst13) || (p.type === 'r_soft' && k < 3), ...(p.type === 'r_ss3' ? { sel: k === 0 ? (-1 as const) : (1 as const) } : p.type === 'sw_no' && p.sel ? { sel: p.sel } : {}) });
         });
       }
       // 전원 계통에 없는 극 (3상 3선식의 N, 단상의 L3 …) 은 전압이 없다
@@ -400,7 +405,12 @@ export class CircuitModel {
       }
       if (p.type === 'r_vfd') {
         const pn = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
-        this.vfdList.push({ part: p, tag, rst: [pn(0), pn(1), pn(2)], uvw: [pn(7), pn(8), pn(9)], ins: [10, 11, 12, 13, 14].map(pn), sd: pn(15) });
+        this.vfdList.push({ part: p, tag, rst: [pn(0), pn(1), pn(2)], uvw: [pn(7), pn(8), pn(9)], ins: [10, 11, 12, 13, 14].map(pn), sd: pn(15), ana: [pn(16), pn(17), pn(18)] });
+      }
+      if (p.type === 'r_pot' && !this.potDef.has(tag)) {
+        const pn = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
+        this.potDef.set(tag, { part: p, ends: [pn(0), pn(2)], wiper: pn(1), pct0: Math.min(100, Math.max(0, p.pct ?? 50)) });
+        if (!this.tagLabel.has(tag)) this.tagLabel.set(tag, p.tag.trim() || 'VR');
       }
       const pin = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
       partPins(p).forEach((pd, i) => pd.air && this.airNets.add(pin(i)));
@@ -599,6 +609,8 @@ export class CircuitSim {
   readonly tanks = new Map<string, { pv: number; since: number; rate: number; goal: number; forced: boolean }>();
   /** 플로트리스 릴레이 내부 릴레이 (켜지면 Tc-Ta 닫힘 · Tc-Tb 열림) */
   readonly flr = new Map<string, boolean>();
+  /** 볼륨 손잡이 자리 (%) */
+  readonly pot = new Map<string, number>();
   readonly openPhase = new Set<string>();
   shorted = false;
   readonly plcIn = new Map<string, boolean[]>();
@@ -660,6 +672,7 @@ export class CircuitSim {
     for (const [z, d] of m.tempZones) this.zones.set(z, { pv: d.t0, since: 0, rate: 0, goal: d.t0, forced: false, heat: d.loadCool, cmd: d.loadCool, queue: [] });
     for (const [tag, d] of m.tankDef) this.tanks.set(tag, { pv: d.lv0, since: 0, rate: 0, goal: d.lv0, forced: false });
     for (const tag of m.flrDef.keys()) this.flr.set(tag, false);
+    for (const [tag, d] of m.potDef) this.pot.set(tag, d.pct0);
     for (const tag of m.tempDef.keys()) this.temps.set(tag, { hot: false, alHot: false, out: false, al: false, pidOn: false, cycleAt: null, offAt: null, integ: 0, lastPv: null, mv: 0 });
     for (const tag of m.cylDef.keys()) this.cyl.set(tag, { pos: 0, target: 0, atPlus: false, atMinus: true, hold: false });
     for (const v of m.valves) this.valvePos.set(v.part.id, v.part.type === 'v53' ? 'c' : 'b');
@@ -819,6 +832,36 @@ export class CircuitSim {
 
   loadOn(tag: string): boolean {
     return (this.m.loadParts.get(tag) ?? []).some((id) => this.energized.has(id));
+  }
+
+  /** 볼륨을 돌린다 (%, 0~100) */
+  private setPot(tag: string, pct: number): boolean {
+    if (!this.m.potDef.has(tag)) return false;
+    const v = Math.min(100, Math.max(0, pct));
+    if (this.pot.get(tag) === v) return false;
+    this.pot.set(tag, v);
+    return true;
+  }
+
+  /** 시뮬레이션 중 볼륨을 돌린다 */
+  changePot(tag: string, pct: number): boolean {
+    if (!this.setPot(tag, pct)) return false;
+    this.settle();
+    this.record();
+    return true;
+  }
+
+  /** 인버터 아날로그 입력: 10 · 5 에 볼륨 양 끝, 2 에 와이퍼가 이어졌으면 그 비율 (0~1), 아니면 null */
+  private vfdAnalog(v: CircuitModel['vfdList'][number]): number | null {
+    const [a10, a2, a5] = v.ana;
+    const same = (x: number, y: number) => this.root[x] === this.root[y];
+    for (const [tag, d] of this.m.potDef) {
+      if (!same(d.wiper, a2)) continue;
+      const pct = (this.pot.get(tag) ?? d.pct0) / 100;
+      if (same(d.ends[1], a10) && same(d.ends[0], a5)) return pct;
+      if (same(d.ends[0], a10) && same(d.ends[1], a5)) return 1 - pct;
+    }
+    return null;
   }
 
   /** 수조의 지금 수위 (%) */
@@ -1028,9 +1071,13 @@ export class CircuitSim {
   }
 
   /** 같은 순간의 조작을 한꺼번에 바꾸고 한 번만 자리 잡는다 (두 버튼을 동시에 누름 · 뗌) */
-  applyAll(list: { tag: string; on: boolean; pos?: -1 | 0 | 1; temp?: number; level?: number; ramp?: number; leak?: number | null }[]): void {
+  applyAll(list: { tag: string; on: boolean; pos?: -1 | 0 | 1; temp?: number; level?: number; set?: number; ramp?: number; leak?: number | null }[]): void {
     let changed = false;
     for (const e of list) {
+      if (e.set !== undefined) {
+        changed = this.setPot(e.tag, e.set) || changed;
+        continue;
+      }
       if (e.level !== undefined) {
         changed = this.setLevel(e.tag, e.level, e.ramp ?? 0) || changed;
         continue;
@@ -1310,10 +1357,12 @@ export class CircuitSim {
       const b = live(nets[1]);
       // SSR 입력은 극성이 있다 (3 = +, 4 = -)
       if (p.type === 'r_ssr' && !(a === '+24V' && b === '0V')) continue;
+      // 직류 전동기는 직류에서만 돈다 (극성으로 방향)
+      if (p.type === 'r_dcmotor' && (POLE_SYSTEM[a ?? ''] !== 'dc' || POLE_SYSTEM[b ?? ''] !== 'dc')) continue;
       if (a && b && a !== b && POLE_SYSTEM[a] === POLE_SYSTEM[b]) {
         this.energized.add(p.id);
         // 직류 전동기만 극성으로 방향이 바뀐다
-        if (p.type === 'motor') this.motorDir.set(p.id, a === '0V' ? -1 : 1);
+        if (p.type === 'motor' || p.type === 'r_dcmotor') this.motorDir.set(p.id, a === '0V' ? -1 : 1);
       }
     }
     // 경광등: 공통과 그 단 사이에 같은 계통의 서로 다른 극이 걸리면 켜진다
@@ -1556,7 +1605,9 @@ export class CircuitSim {
       const [stf, str, rh, rm, rl] = v.ins.map(on);
       const cmd: 1 | -1 | 0 = stf && !str ? 1 : str && !stf ? -1 : 0;
       const s = vfdSetting(v.part);
-      const preset = rh ? s.hzH : rm ? s.hzM : rl ? s.hzL : s.hz;
+      // 다단속 (RH · RM · RL) 이 먼저, 없으면 볼륨 (10 · 2 · 5: 0 ~ 기본 주파수), 그것도 없으면 기본 주파수
+      const ana = rh || rm || rl ? null : this.vfdAnalog(v);
+      const preset = rh ? s.hzH : rm ? s.hzM : rl ? s.hzL : ana !== null ? Math.round(ana * s.hz * 100) / 100 : s.hz;
       let dir = st.dir;
       let target = 0;
       if (f <= 1e-9 && !(st.rate > 0)) {
@@ -1923,7 +1974,7 @@ export class CircuitSim {
       const k = m.tagKind.get(tag);
       if (k === 'coil' || k === 'timer' || k === 'counter' || k === 'temp' || k === 'flr') continue;
       const types = new Set(ids.map((id) => m.circuit.parts.find((p) => p.id === id)!.type));
-      const motor = types.has('motor3') || types.has('motor') || types.has('r_motor3') || types.has('r_motor2s') || types.has('r_motor1');
+      const motor = types.has('motor3') || types.has('motor') || types.has('r_motor3') || types.has('r_motor2s') || types.has('r_motor1') || types.has('r_dcmotor');
       const t = this.tracks.length;
       add(`${motor ? 'mot' : 'load'}:${tag}`, tag, motor ? 'motor' : 'load');
       this.tracks[t].part = m.circuit.parts.find((p) => p.id === ids[0])!;
@@ -1931,6 +1982,8 @@ export class CircuitSim {
     for (const [tag, p] of m.cylDef) {
       this.tracks.push({ key: `cyl:${tag}`, tag: m.label(tag), kind: 'cyl', part: p, points: [], last: null });
     }
+    // 볼륨 손잡이 자리 (아날로그 %)
+    for (const [tag, d] of m.potDef) this.tracks.push({ key: `pot:${tag}`, tag: m.label(tag), kind: 'pot', part: d.part, points: [], last: null });
     // 경광등: 선이 이어진 단만 (R · Y · G · BZ)
     for (const tw of m.towers)
       tw.tiers.forEach((n, k) => (m.net.pinCount[n] > 1 || m.net.hasWire[n]) && this.tracks.push({ key: `tw:${tw.tag}:${k}`, tag: m.label(tw.tag), kind: 'tower', part: tw.part, points: [], last: null, idx: k }));
@@ -2010,6 +2063,8 @@ export class CircuitSim {
       }
       case 'tower':
         return this.towerOn.get(tr.part.id)?.[tr.idx!] ? 1 : 0;
+      case 'pot':
+        return this.pot.get(tag) ?? 0;
       case 'cyl':
         return this.cyl.get(tag)?.target ?? 0;
       case 'plcIn':
@@ -2055,6 +2110,8 @@ export interface OpEvent {
   temp?: number;
   /** 수조: 바꿀 수위 (%) */
   level?: number;
+  /** 볼륨: 손잡이 자리 (%) */
+  set?: number;
   ramp?: number;
   /** 누전: 절연 저항 (Ω) 으로 시작, null = 끝 */
   leak?: number | null;
@@ -2078,6 +2135,7 @@ export function opsToEvents(ops: OpStep[]): OpEvent[] {
       ev.push({ t: t + Math.max(0, o.hold), tag, on: false });
     } else if (o.action === 'temp') ev.push({ t, tag, on: false, temp: o.value ?? 0, ramp: Math.max(0, o.hold || 0) });
     else if (o.action === 'level') ev.push({ t, tag, on: false, level: o.value ?? 0, ramp: Math.max(0, o.hold || 0) });
+    else if (o.action === 'set') ev.push({ t, tag, on: false, set: o.value ?? 0 });
     else if (o.action === 'leak') {
       ev.push({ t, tag, on: false, leak: Math.max(0, o.value ?? 0) });
       if (o.hold > 0) ev.push({ t: t + o.hold, tag, on: false, leak: null });
@@ -2124,7 +2182,7 @@ export function runScenario(c: Circuit, model: CircuitModel = new CircuitModel(c
     for (; i < events.length && events[i].t <= t + EPS; i++) {
       const ev = events[i];
       const k = model.tagKind.get(ev.tag);
-      if (ev.leak !== undefined ? !model.faultDev.has(ev.tag) : ev.level !== undefined ? !model.tankDef.has(ev.tag) : ev.temp !== undefined ? k !== 'temp' : k !== 'operator' && k !== 'thr') {
+      if (ev.leak !== undefined ? !model.faultDev.has(ev.tag) : ev.set !== undefined ? !model.potDef.has(ev.tag) : ev.level !== undefined ? !model.tankDef.has(ev.tag) : ev.temp !== undefined ? k !== 'temp' : k !== 'operator' && k !== 'thr') {
         missing.add(ev.tag);
         continue;
       }

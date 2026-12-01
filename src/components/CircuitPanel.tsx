@@ -122,6 +122,10 @@ function actionsToOps(actions: OpEvent[], model: CircuitModel): OpStep[] {
       op.action = 'temp';
       op.value = a.temp;
       op.hold = 0;
+    } else if (a.set !== undefined) {
+      op.action = 'set';
+      op.value = a.set;
+      op.hold = 0;
     } else if (a.level !== undefined) {
       op.action = 'level';
       op.value = a.level;
@@ -307,6 +311,14 @@ export function CircuitPanel() {
     if (!r) return;
     const t = simTime(performance.now());
     r.sim.advanceTo(t);
+    // 볼륨: 왼쪽을 누르면 10% 줄이고, 오른쪽을 누르면 10% 올린다
+    if (model.potDef.has(tag)) {
+      if (phase !== 'down') return;
+      const v = Math.min(100, Math.max(0, Math.round((r.sim.pot.get(tag) ?? 50) / 10) * 10 + 10 * (side ?? 1)));
+      if (r.sim.changePot(tag, v)) r.actions.push({ t, tag, on: false, set: v });
+      setTick((x) => x + 1);
+      return;
+    }
     // 온도 기기: 왼쪽을 누르면 5℃ 내리고, 오른쪽을 누르면 5℃ 올린다
     if (model.tempDef.has(tag)) {
       if (phase !== 'down') return;
@@ -1145,6 +1157,16 @@ function PropsPane({
           {(p.type === 'sk' || p.type === 'r_sk') && <SkProps p={p} set={set} />}
           {p.type === 'r_vfd' && <VfdProps p={p} set={set} />}
           {p.type === 'r_tank' && <TankProps p={p} set={set} />}
+          {p.type === 'r_pot' && (
+            <Field label={tr('손잡이 자리 (%)', 'Knob position (%)')} hint={tr('0 = 반시계 끝, 100 = 시계 끝. 인버터는 이 비율 × 기본 주파수', '0 = fully CCW, 100 = fully CW; the inverter runs at this share of its base frequency')}>
+              <NumberInput value={p.pct ?? 50} min={0} max={100} step={5} onChange={(v) => v !== undefined && set({ pct: Math.min(100, Math.max(0, v)) })} />
+            </Field>
+          )}
+          {p.type === 'r_soft' && (
+            <Field label={tr('기동 시간', 'Ramp time')} hint={tr('전압을 40% 에서 100% 로 올리는 시간 (보통 5 ~ 10초). 다 오르면 13-14 닫힘', 'Time to ramp the voltage from 40% to 100% (5–10 s typical); 13-14 closes at the top')}>
+              <TimeInput value={p.preset ?? 5000} onChange={(v) => v !== undefined && set({ preset: Math.max(0, v) })} />
+            </Field>
+          )}
           {(p.type === 'timer' || p.type === 'r_timer8') && (
             <div className="grid2">
               <Field label={tr('동작', 'Mode')}>
@@ -2424,22 +2446,28 @@ function OpsPane({ circuit, model, res, onChange }: { circuit: Circuit; model: C
   const devices = model.operable().map((t) => {
     const p = model.mainPart.get(t)!;
     const name = model.hmiDef.get(t) ? `HMI ${model.hmiDef.get(t)!.label}` : circuit.parts.find((q) => tagKey(q) === t && q.name)?.name;
-    return { value: model.label(t), label: `${model.label(t)}${name ? `  ${name}` : ''}`, momentary: model.momentary(t), sel3: p.type === 'r_ss3' ? p : undefined, temp: model.tagKind.get(t) === 'temp' ? p : undefined, leak: false, tank: false };
+    return { value: model.label(t), label: `${model.label(t)}${name ? `  ${name}` : ''}`, momentary: model.momentary(t), sel3: p.type === 'r_ss3' ? p : undefined, temp: model.tagKind.get(t) === 'temp' ? p : undefined, leak: false, tank: false, pot: false };
   });
   // 수조: 동작은 수위 하나
-  for (const [t, d] of model.tankDef) devices.push({ value: model.label(t), label: `${model.label(t)}  ${d.part.name ?? ''} · ${tr('수위', 'level')}`, momentary: false, sel3: undefined, temp: undefined, leak: false, tank: true });
+  for (const [t, d] of model.tankDef) devices.push({ value: model.label(t), label: `${model.label(t)}  ${d.part.name ?? ''} · ${tr('수위', 'level')}`, momentary: false, sel3: undefined, temp: undefined, leak: false, tank: true, pot: false });
+  // 볼륨: 동작은 돌리기 하나
+  for (const [t, d] of model.potDef) devices.push({ value: model.label(t), label: `${model.label(t)}  ${d.part.name ?? ''} · ${tr('볼륨', 'pot')}`, momentary: false, sel3: undefined, temp: undefined, leak: false, tank: false, pot: true });
   // 누전을 일으킬 수 있는 기기 (전동기 · 히터 · 콘센트 …): 동작은 누전 하나
   for (const [t, d] of model.faultDev) {
     if (devices.some((x) => normTag(x.value) === t)) continue;
-    devices.push({ value: model.label(t), label: `${model.label(t)}  ${d.part.name ?? ''} · ${tr('누전', 'fault')}`, momentary: false, sel3: undefined, temp: undefined, leak: true, tank: false });
+    devices.push({ value: model.label(t), label: `${model.label(t)}  ${d.part.name ?? ''} · ${tr('누전', 'fault')}`, momentary: false, sel3: undefined, temp: undefined, leak: true, tank: false, pot: false });
   }
   const setOps = (next: OpStep[]) => onChange({ ...circuit, ops: next });
   const setOp = (i: number, patch: Partial<OpStep>) => setOps(ops.map((o, k) => (k === i ? { ...o, ...patch } : o)));
   const add = () => {
     const used = new Set(ops.map((o) => normTag(o.tag)));
-    const d = devices.find((x) => !x.leak && !x.tank && !used.has(normTag(x.value))) ?? devices.find((x) => !x.leak) ?? devices[0];
+    const d = devices.find((x) => !x.leak && !x.tank && !x.pot && !used.has(normTag(x.value))) ?? devices.find((x) => !x.leak) ?? devices[0];
     if (d?.tank) {
       setOps([...ops, { id: uid('op'), wait: ops.length ? 2000 : 500, tag: d.value, action: 'level', value: 50, hold: 0 }]);
+      return;
+    }
+    if (d?.pot) {
+      setOps([...ops, { id: uid('op'), wait: ops.length ? 2000 : 500, tag: d.value, action: 'set', value: 50, hold: 0 }]);
       return;
     }
     if (d?.leak) {
@@ -2473,6 +2501,7 @@ function OpsPane({ circuit, model, res, onChange }: { circuit: Circuit; model: C
             const tempDev = devices.find((d) => normTag(d.value) === normTag(o.tag))?.temp;
             const leakDev = devices.find((d) => normTag(d.value) === normTag(o.tag))?.leak;
             const tankDev = devices.find((d) => normTag(d.value) === normTag(o.tag))?.tank;
+            const potDev = devices.find((d) => normTag(d.value) === normTag(o.tag))?.pot;
             return (
               <div className="cc-op" key={o.id}>
                 <div className="cc-op-top">
@@ -2483,10 +2512,11 @@ function OpsPane({ circuit, model, res, onChange }: { circuit: Circuit; model: C
                     onChange={(e) => {
                       // 온도 기기로 바꾸면 동작도 온도로 (반대로도)
                       const d = devices.find((x) => x.value === e.target.value);
-                      if (d?.tank) setOp(i, { tag: e.target.value, action: 'level', value: o.action === 'level' ? o.value : 50, hold: o.action === 'level' ? o.hold : 0 });
+                      if (d?.pot) setOp(i, { tag: e.target.value, action: 'set', value: o.action === 'set' ? o.value : 50, hold: 0 });
+                      else if (d?.tank) setOp(i, { tag: e.target.value, action: 'level', value: o.action === 'level' ? o.value : 50, hold: o.action === 'level' ? o.hold : 0 });
                       else if (d?.leak) setOp(i, { tag: e.target.value, action: 'leak', value: o.action === 'leak' ? o.value : 0, hold: o.action === 'leak' ? o.hold : 0 });
                       else if (d?.temp) setOp(i, { tag: e.target.value, action: 'temp', value: o.value ?? tempSetting(d.temp).sv + 5, hold: o.action === 'temp' ? o.hold : 0 });
-                      else setOp(i, { tag: e.target.value, ...(o.action === 'temp' || o.action === 'leak' || o.action === 'level' ? { action: d?.sel3 ? 'right' : d && !d.momentary ? 'on' : 'press', hold: 300, value: undefined } : {}) });
+                      else setOp(i, { tag: e.target.value, ...(o.action === 'temp' || o.action === 'leak' || o.action === 'level' || o.action === 'set' ? { action: d?.sel3 ? 'right' : d && !d.momentary ? 'on' : 'press', hold: 300, value: undefined } : {}) });
                     }}
                     aria-label={tr('기기', 'Device')}
                   >
@@ -2498,7 +2528,9 @@ function OpsPane({ circuit, model, res, onChange }: { circuit: Circuit; model: C
                     ))}
                   </select>
                   <select className="input cc-op-act" value={o.action} onChange={(e) => setOp(i, { action: e.target.value as OpStep['action'] })} aria-label={tr('동작', 'Action')}>
-                    {tankDev ? (
+                    {potDev ? (
+                      <option value="set">{tr('볼륨 →', 'Pot →')}</option>
+                    ) : tankDev ? (
                       <option value="level">{tr('수위 →', 'Level →')}</option>
                     ) : leakDev ? (
                       <option value="leak">{tr('누전 (절연 불량)', 'Earth fault')}</option>
@@ -2545,6 +2577,11 @@ function OpsPane({ circuit, model, res, onChange }: { circuit: Circuit; model: C
                         {tr('지속', 'Lasts')} <TimeInput value={o.hold} onChange={(v) => v !== undefined && setOp(i, { hold: v })} />
                       </label>
                     </>
+                  )}
+                  {o.action === 'set' && (
+                    <label title={tr('볼륨 손잡이 자리 (0 = 반시계 끝, 100 = 시계 끝)', 'Knob position (0 = fully counter-clockwise, 100 = fully clockwise)')}>
+                      % <NumberInput value={o.value ?? 50} min={0} max={100} step={5} onChange={(v) => v !== undefined && setOp(i, { value: Math.min(100, Math.max(0, v)) })} />
+                    </label>
                   )}
                   {o.action === 'level' && (
                     <>

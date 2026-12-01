@@ -380,6 +380,11 @@ export function toWiring(c: Circuit, opts: { wires?: boolean } = {}): WiringResu
         break;
       case 'load':
       case 'motor':
+        // 직류 회로의 전동기 기호는 실물 직류 전동기로 (기호의 위 단자 = +)
+        if (p.type === 'motor' && isDc(net(p, 0))) {
+          two('r_dcmotor', p.watt ? { watt: p.watt } : {});
+          break;
+        }
         two('r_load1', { ...(p.watt ? { watt: p.watt } : {}), ...(p.pf ? { pf: p.pf } : {}), ...(p.type === 'motor' && !p.name ? { name: tr('전동기', 'Motor') } : {}) });
         break;
       case 'mcb':

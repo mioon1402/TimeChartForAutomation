@@ -291,6 +291,8 @@ export function CircuitCanvas(props: CanvasProps) {
     const kind = model.tagKind.get(tagKey(p));
     // 온도 기기는 눌러서 온도를 바꾼다 (왼쪽 −5℃, 오른쪽 +5℃)
     if (kind === 'temp') return isTempDevice(p);
+    // 볼륨은 눌러서 돌린다 (왼쪽 −10%, 오른쪽 +10%)
+    if (p.type === 'r_pot') return model.potDef.has(tagKey(p));
     return (kind === 'operator' || kind === 'thr') && (OPERATOR.has(p.type) || p.type === 'no' || p.type === 'nc');
   };
 

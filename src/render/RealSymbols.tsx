@@ -1,7 +1,7 @@
 import type { Part, WireColor } from '../circuit/types';
 import { BUS_PHASES, busSize, counterPreset, hmiCells, LAMP_HEX, plcAddresses, solAc, MY_COLS, OCTAL_ROWS, octalLayout, panelSize, pos3Labels, schedOn, stripSize, tbSize, pidSetting, skValues, tankSetting, tempSetting, vfdSetting, timerText, tswSched } from '../circuit/parts';
 import { loadRating } from '../circuit/power';
-import { formatClock } from '../model/format';
+import { formatClock, formatTime } from '../model/format';
 import { POLE_WIRE } from '../circuit/wires';
 import type { CircuitColors, PartState } from './CircuitSvg';
 import { tr } from '../i18n';
@@ -967,9 +967,21 @@ export function VfdGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
   const shown = !v ? '0.00' : v.trip ? 'E.FLT' : !v.powered ? '' : v.hz.toFixed(v.hz >= 100 ? 0 : 1);
   return (
     <g>
-      <rect x={-192} y={-140} width={420} height={280} rx={8} fill={BODY} stroke={BODY_EDGE} />
-      <rect x={-192} y={-140} width={420} height={44} rx={5} fill={BAND} stroke={BODY_EDGE} />
-      <rect x={-192} y={96} width={420} height={44} rx={5} fill={BAND} stroke={BODY_EDGE} />
+      <rect x={-192} y={-140} width={444} height={280} rx={8} fill={BODY} stroke={BODY_EDGE} />
+      <rect x={-192} y={-140} width={444} height={44} rx={5} fill={BAND} stroke={BODY_EDGE} />
+      <rect x={-192} y={96} width={444} height={44} rx={5} fill={BAND} stroke={BODY_EDGE} />
+      {/* 오른쪽 옆: 아날로그 속도 입력 10 · 2 · 5 (볼륨) */}
+      <rect x={210} y={-62} width={38} height={124} rx={4} fill={BAND} stroke={BODY_EDGE} />
+      {[
+        [-40, '10'],
+        [0, '2'],
+        [40, '5'],
+      ].map(([y, t]) => (
+        <g key={t as string}>
+          <Screw x={240} y={y as number} ring="grey" />
+          <Label x={222} y={(y as number) + 4} text={t as string} size={7.5} weight={800} />
+        </g>
+      ))}
       {top.map(([x, label, ring]) => (
         <g key={label}>
           <Screw x={x} y={-120} ring={ring} />
@@ -1011,9 +1023,9 @@ export function VfdGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
         </g>
       ))}
       <Label x={70} y={46} text="INVERTER" fill="#94a3b8" size={8} weight={800} />
-      <Label x={236} y={-120} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <Label x={262} y={-120} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
       <SideNotes
-        x={236}
+        x={262}
         lines={[
           p.name,
           p.spec?.trim() || (p.ph1 ? tr('단상 220V 입력', 'single-phase input') : tr('3상 입력', '3-phase input')),
@@ -1353,6 +1365,107 @@ export function Motor1Glyph({ p, st, c }: { p: Part; st: PartState; c: CircuitCo
       <Label x={-20} y={20} text="1φ" fill="#374151" size={8} />
       <Label x={60} y={-66} text={p.name ?? ''} anchor="start" size={9} weight={500} fill={c.muted} />
       {spin && <Label x={-74} y={-36} text={st.dir > 0 ? 'FWD' : 'REV'} anchor="end" fill={c.accent} size={10} weight={800} />}
+    </g>
+  );
+}
+
+/** 직류 기어드 모터: 몸통 · 감속기 · 리드선 + (빨강) · − (검정), 돌 때 축 표시가 돈다 */
+export function DcMotorGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const spin = st.dir !== 0;
+  return (
+    <g>
+      <path d="M-20,-60V-34" stroke="#dc2626" strokeWidth={3} />
+      <path d="M20,-60V-34" stroke="#111827" strokeWidth={3} />
+      <Screw x={-20} y={-60} ring="orange" />
+      <Screw x={20} y={-60} ring="grey" />
+      <Label x={-30} y={-62} text="+" anchor="end" size={10} weight={800} fill="#dc2626" />
+      <Label x={30} y={-62} text="−" anchor="start" size={10} weight={800} fill={c.ink} />
+      <rect x={-56} y={-34} width={72} height={54} rx={12} fill="#9ca3af" stroke="#6b7280" />
+      <rect x={16} y={-28} width={34} height={42} rx={4} fill="#6b7280" stroke="#4b5563" />
+      <circle cx={64} cy={-7} r={8} fill="#374151" />
+      <g transform="translate(64,-7)">
+        <g className={spin ? `cc-spin ${st.dir < 0 ? 'rev' : ''}` : undefined}>
+          <rect x={-2} y={-8} width={4} height={16} fill="#facc15" />
+        </g>
+      </g>
+      <Label x={-20} y={-6} text={p.tag || 'M'} size={10} weight={800} fill="#111827" />
+      <Label x={-20} y={8} text="DC" size={8} fill="#374151" />
+      {spin && <Label x={-62} y={-30} text={st.dir > 0 ? 'FWD' : 'REV'} anchor="end" fill={c.accent} size={10} weight={800} />}
+      {p.name && <Label x={-62} y={18} text={p.name} anchor="end" size={9} weight={500} fill={c.muted} />}
+    </g>
+  );
+}
+
+/** 소프트 스타터: 주접점 1 3 5 → 2 4 6, 옆 A1 · 13 / A2 · 14, 앞면 램프 (ON · 기동 중 · TOR) 와 기동 시간 */
+export function SoftGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const t = st.timer;
+  const on = !!t?.coil;
+  const tor = !!t?.out;
+  const ramp = Math.max(1, p.preset ?? 5000);
+  const v = !on ? 0 : tor ? 100 : Math.round(40 + 60 * Math.min(1, (t?.elapsed ?? 0) / ramp));
+  return (
+    <g>
+      <rect x={-62} y={-100} width={200} height={200} rx={6} fill={BODY} stroke={BODY_EDGE} />
+      <rect x={-62} y={-100} width={200} height={40} rx={4} fill={BAND} stroke={BODY_EDGE} />
+      <rect x={-62} y={60} width={200} height={40} rx={4} fill={BAND} stroke={BODY_EDGE} />
+      {[
+        [-40, '1', '2'],
+        [0, '3', '4'],
+        [40, '5', '6'],
+        [80, 'A1', 'A2'],
+        [120, '13', '14'],
+      ].map(([x, a, b]) => (
+        <g key={a as string}>
+          <Screw x={x as number} y={-80} ring={(x as number) > 60 ? 'grey' : 'orange'} />
+          <Screw x={x as number} y={80} ring={(x as number) > 60 ? 'grey' : 'orange'} />
+          <Label x={x as number} y={-64} text={a as string} size={7.5} weight={800} fill="#475569" />
+          <Label x={x as number} y={72} text={b as string} size={7.5} weight={800} fill="#475569" />
+        </g>
+      ))}
+      <rect x={-44} y={-50} width={164} height={100} rx={6} fill="#1f2937" stroke="#111827" />
+      <Label x={38} y={-32} text="SOFT STARTER" size={8} weight={800} fill="#e5e7eb" />
+      {[
+        ['ON', on, '#22c55e'],
+        [tr('기동', 'RAMP'), on && !tor, '#f59e0b'],
+        ['TOR', tor, '#22c55e'],
+      ].map(([txt, lit, col], i) => (
+        <g key={txt as string}>
+          <circle cx={-16 + i * 54} cy={-10} r={5} fill={lit ? (col as string) : '#475569'} />
+          <Label x={-16 + i * 54} y={6} text={txt as string} size={6.5} weight={800} fill="#cbd5e1" />
+        </g>
+      ))}
+      <rect x={-30} y={18} width={136} height={10} rx={3} fill="#0f172a" />
+      <rect x={-30} y={18} width={(136 * v) / 100} height={10} rx={3} fill="#38bdf8" />
+      <Label x={38} y={42} text={`${v}% · ${formatTime(ramp, 's')}`} size={7.5} weight={700} fill="#cbd5e1" />
+      <Label x={144} y={-84} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={144} lines={[p.name]} c={c} />
+    </g>
+  );
+}
+
+/** 볼륨 (가변 저항): 손잡이 바늘이 자리 (%) 를 가리킨다, 아래 단자 1 · 2 · 3 */
+export function PotGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const pct = Math.min(100, Math.max(0, st.pct ?? p.pct ?? 50));
+  const ang = (-225 + 270 * (pct / 100)) * (Math.PI / 180);
+  return (
+    <g>
+      <rect x={-56} y={-56} width={112} height={76} rx={8} fill="#e5e7eb" stroke="#9ca3af" />
+      <circle cy={-18} r={30} fill="#1f2937" stroke="#111827" />
+      {Array.from({ length: 11 }, (_, k) => {
+        const a = (-225 + 27 * k) * (Math.PI / 180);
+        return <path key={k} d={`M${34 * Math.cos(a)},${-18 + 34 * Math.sin(a)}L${40 * Math.cos(a)},${-18 + 40 * Math.sin(a)}`} stroke="#6b7280" strokeWidth={1.4} />;
+      })}
+      <path d={`M0,-18L${24 * Math.cos(ang)},${-18 + 24 * Math.sin(ang)}`} stroke="#facc15" strokeWidth={4} strokeLinecap="round" />
+      <Label x={0} y={14} text={`${Math.round(pct)}%`} size={9} weight={800} fill="#1d4ed8" />
+      {['1', '2', '3'].map((t, k) => (
+        <g key={t}>
+          <path d={`M${-40 + 40 * k},20V40`} stroke="#6b7280" strokeWidth={3} />
+          <Screw x={-40 + 40 * k} y={40} ring="grey" />
+          <Label x={-40 + 40 * k + 12} y={36} text={t} anchor="start" size={7.5} weight={800} />
+        </g>
+      ))}
+      <Label x={62} y={-44} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={62} lines={[p.name, '1 kΩ']} c={c} />
     </g>
   );
 }

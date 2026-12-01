@@ -154,15 +154,61 @@ export function partGuide(type: PartType): PartGuide | null {
           ['RH · RM · RL', tr('다단속 고 · 중 · 저 (SD 와 닫히면 그 주파수)', 'preset high / mid / low speed when closed to SD')],
           ['SD', tr('입력 공통 (접점의 다른 쪽을 모두 여기에)', 'input common (the other side of every input contact)')],
           ['A · B · C', tr('고장 릴레이: 평상시 B-C 닫힘, 고장 때 A-C 닫힘 → 경보등 · 차단', 'fault relay: B–C closed normally, A–C on fault → alarm lamp / trip')],
+          ['10 · 2 · 5', tr('아날로그 속도 (오른쪽 옆): 볼륨 3 → 10 (+5V), 가운데 2 → 2 (신호), 1 → 5 (공통). 다단속이 없을 때 0 ~ 기본 주파수', 'analog speed (right side): pot 3 → 10 (+5 V), wiper → 2, 1 → 5 (common); 0 to base frequency when no preset speed is on')],
         ],
         [
           tr('3상 전원 → 배선용 차단기 → R/L1 · S/L2 · T/L3, U · V · W → 전동기 (인버터와 전동기 사이에 전자접촉기 · THR 는 보통 넣지 않음, 인버터가 전동기를 보호)', '3-phase supply → breaker → R/S/T, U/V/W → motor (no contactor or overload relay between them as a rule; the inverter protects the motor)'),
           tr('운전 셀렉터 (정 · 정지 · 역) 의 공통을 SD 에, 접점 한쪽을 STF, 다른 쪽을 STR 에', 'Run selector (fwd / stop / rev): common to SD, contacts to STF and STR'),
           tr('속도 셀렉터를 RH · RM · RL 과 SD 사이에. 속성에서 그 주파수 · 가감속 시간을 정합니다', 'Speed selector between RH/RM/RL and SD; set the frequencies and ramp times in the properties'),
           tr('고장 경보: 조작 전원 → C, A → 경보등 → N', 'Fault alarm: control supply → C, A → alarm lamp → N'),
+          tr('볼륨으로 속도: 볼륨 1 · 2 · 3 을 5 · 2 · 10 에 (차폐선 권장). 속도 우선 순위는 다단속 RH > RM > RL > 볼륨', 'Speed by potentiometer: pot 1, 2, 3 to 5, 2, 10 (shielded cable recommended); priority RH > RM > RL > pot'),
         ],
-        tr('운전 입력이 닫히면 가속 시간만큼 주파수가 오르고 (타임차트의 Hz 선이 기울기로), 열리면 감속해서 멈춥니다. 방향을 바꾸면 먼저 0 Hz 까지 감속한 뒤 반대로 돕니다. 시뮬레이션 중 인버터를 누르면 고장 (트립) 이 나서 출력이 끊기고 A-C 가 닫힙니다. 아날로그 속도 입력 (10 · 2 · 5 단자, 볼륨) 과 전류 해석은 아직 하지 않습니다.', 'Closing a run input ramps the frequency up over the accel time (a slope in the chart) and opening it ramps down; reversing stops first. Click the inverter while simulating to trip it. Analog speed input (terminals 10/2/5, potentiometer) and current analysis are not simulated yet.'),
+        tr('운전 입력이 닫히면 가속 시간만큼 주파수가 오르고 (타임차트의 Hz 선이 기울기로), 열리면 감속해서 멈춥니다. 방향을 바꾸면 먼저 0 Hz 까지 감속한 뒤 반대로 돕니다. 볼륨을 돌리면 그 비율 × 기본 주파수로 가 · 감속합니다. 시뮬레이션 중 인버터를 누르면 고장 (트립) 이 나서 출력이 끊기고 A-C 가 닫힙니다. 인버터 뒤 전류 해석은 아직 하지 않습니다.', 'Closing a run input ramps the frequency up over the accel time (a slope in the chart) and opening it ramps down; reversing stops first. Turning the pot ramps to that share of the base frequency. Click the inverter while simulating to trip it. Current analysis behind the inverter is not done yet.'),
         'vfd-fwd-rev',
+      );
+    case 'r_pot':
+      return g(
+        tr('볼륨 (가변 저항 1 kΩ) 입니다. 인버터의 아날로그 속도 입력에 물려 손잡이로 속도를 바꿉니다 (판넬 문의 속도 조절 손잡이).', 'A 1 kΩ potentiometer for the inverter analog speed input: the knob on the panel door sets the speed.'),
+        [
+          ['1', tr('반시계 끝 → 인버터 5 (공통)', 'counter-clockwise end → inverter 5 (common)')],
+          ['2', tr('가운데 (와이퍼) → 인버터 2 (신호)', 'wiper → inverter 2 (signal)')],
+          ['3', tr('시계 끝 → 인버터 10 (+5V)', 'clockwise end → inverter 10 (+5 V)')],
+        ],
+        [tr('세 단자를 인버터의 5 · 2 · 10 에 (1 · 3 을 바꾸면 돌리는 방향이 거꾸로)', 'Wire the three terminals to 5, 2, 10 (swapping 1 and 3 reverses the knob)'), tr('전원 (L · N · 24V) 에 물리지 않습니다. 인버터 안의 5V 로만 씁니다', 'Never connect it to the mains or 24 V; it uses the inverter 5 V only')],
+        tr('시뮬레이션 중 왼쪽을 누르면 10% 줄이고 오른쪽을 누르면 10% 올립니다. 조작 순서의 [볼륨 →] 으로도 돌립니다. 손잡이 자리 (%) 가 타임차트에 나옵니다.', 'While simulating, click its left side for −10 % and right side for +10 %, or use [Pot →] in the sequence; the knob position is charted.'),
+        'vfd-pot',
+      );
+    case 'r_soft':
+      return g(
+        tr('소프트 스타터입니다. 전동기를 바로 넣지 않고 전압을 천천히 올려 기동 전류 · 충격 (수격 · 벨트 미끄럼) 을 줄입니다. 기동이 끝나면 기동 완료 (TOR) 접점이 닫힙니다.', 'A soft starter: ramps the motor voltage up instead of switching it straight on, cutting the starting current and mechanical shock (water hammer, belt slip). The top-of-ramp (TOR) contact closes when the start is done.'),
+        [
+          ['1/L1 · 3/L2 · 5/L3', tr('전원 (차단기 · 접촉기 뒤)', 'supply (after the breaker / contactor)')],
+          ['2/T1 · 4/T2 · 6/T3', tr('전동기로 (THR 을 이 뒤에)', 'to the motor (overload relay after it)')],
+          ['A1 · A2', tr('운전 신호 (AC 220V): 들어오면 기동, 빠지면 정지', 'run signal (AC 220V): start when applied, stop when removed')],
+          ['13-14', tr('기동 완료 (TOR) a접점 → 운전등 · 바이패스 접촉기', 'top-of-ramp NO contact → run lamp / bypass contactor')],
+        ],
+        [
+          tr('주회로: 차단기 → (라인 접촉기) → 소프트 스타터 → THR → 전동기', 'Main circuit: breaker → (line contactor) → soft starter → overload → motor'),
+          tr('조작: 기동 · 정지 자기유지 접점으로 A1 에 운전 신호, A2 → N', 'Control: run signal to A1 through the start / stop latch, A2 → N'),
+          tr('[속성] 에서 기동 시간 (보통 5 ~ 10초) 을 정합니다. 단자 이름은 기능 이름이니 실물은 기기 결선도를 따르세요', 'Set the ramp time (5–10 s typical) in Properties; terminal names are functional, follow your unit\'s label'),
+        ],
+        AUTO() + ' ' + tr('운전 신호가 들어오면 전동기가 돌기 시작하고, 기동 시간 뒤 13-14 가 닫힙니다. 타임차트에 운전 신호 · 출력 전압 (40 → 100 %) · 기동 완료가 나옵니다.', 'When the run signal arrives the motor starts, and 13-14 closes after the ramp time; the chart shows the signal, the output voltage (40 → 100 %) and top-of-ramp.'),
+        'soft-start',
+      );
+    case 'r_dcmotor':
+      return g(
+        tr('직류 전동기 (DC 24V 기어드 모터) 입니다. 리드선 + (빨강) 에 +24V, − (검정) 에 0V 면 정회전, 바꾸면 역회전합니다.', 'A DC geared motor (24 V): + (red) to +24 V and − (black) to 0 V runs forward; swap them to reverse.'),
+        [
+          ['+', tr('빨강 리드선', 'red lead')],
+          ['−', tr('검정 리드선', 'black lead')],
+        ],
+        [
+          tr('정 · 역은 릴레이 두 대로 극성을 바꿉니다: 정 릴레이가 + → +24V · − → 0V, 역 릴레이가 + → 0V · − → +24V', 'Reverse it with two relays swapping the polarity: forward relay + → +24 V, − → 0 V; reverse relay the other way'),
+          tr('두 릴레이는 반드시 인터록 (함께 붙으면 전원 단락)', 'Interlock the two relays (together they short the supply)'),
+          tr('교류에 물리지 않습니다 ([검사] 가 알림)', 'Never on AC (Check flags it)'),
+        ],
+        AUTO() + ' ' + tr('극성에 따라 정회전 · 역회전이 그림과 타임차트에 나옵니다.', 'Forward / reverse by polarity shows on the drawing and the chart.'),
+        'dc-motor-rev',
       );
     case 'r_imp':
     case 'imp':

@@ -80,6 +80,9 @@ const CAT_ORDER: Partial<Record<PartType, number>> = {
   r_tower: 8,
   r_motor2s: 9,
   r_motor1: 9,
+  r_dcmotor: 9,
+  r_soft: 3,
+  r_pot: 6,
   r_flr: 4,
   r_tank: 7,
   r_smps: 1,
@@ -160,7 +163,7 @@ export function socketText(p: Part): string {
 /** 기기의 품명을 정하는 부품 (코일 > 주회로 > 스위치 > 접점) */
 function mainOf(parts: Part[]): Part {
   const rank = (p: Part) =>
-    p.type === 'coil' || p.type === 'imp' || p.type === 'r_imp' || p.type === 'timer' || p.type === 'cyl' || p.type === 'r_mc' || p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_timer8' || p.type === 'r_tsw' || p.type === 'r_counter' || p.type === 'r_ssr' || p.type === 'r_tc' || p.type === 'r_thermo' || p.type === 'r_flr'
+    p.type === 'coil' || p.type === 'imp' || p.type === 'r_imp' || p.type === 'timer' || p.type === 'cyl' || p.type === 'r_mc' || p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_timer8' || p.type === 'r_tsw' || p.type === 'r_counter' || p.type === 'r_ssr' || p.type === 'r_tc' || p.type === 'r_thermo' || p.type === 'r_flr' || p.type === 'r_soft'
       ? 0
       : p.type === 'ol3' || p.type === 'mcb3' || p.type === 'mcb' || p.type === 'r_thr' || p.type === 'r_mcb1' || p.type === 'r_mcb2' || p.type === 'r_mcb3' || p.type === 'r_mcb4' || p.type === 'r_vcb' || p.type === 'r_mpcb'
         ? 1
@@ -257,6 +260,12 @@ function kindAndSpec(c: Circuit, tag: string, p: Part, a: number, b: number, mai
       return { kind: tr('경광등 (타워 램프)', 'Signal tower'), spec: [p.spec?.trim() || 'DC 24V', tr('적 · 황 · 녹 + 부저, 공통 COM', 'red, amber, green + buzzer, common COM')].join(', ') };
     case 'r_motor2s':
       return { kind: tr('2단 속도 전동기 (다알란더, 4/2극)', 'Two-speed motor (Dahlander, 4/2-pole)'), spec: p.spec?.trim() || 'AC 380V' };
+    case 'r_dcmotor':
+      return { kind: tr('직류 전동기 (기어드 모터)', 'DC geared motor'), spec: p.spec?.trim() || 'DC 24V' };
+    case 'r_soft':
+      return { kind: tr('소프트 스타터', 'Soft starter'), spec: [p.spec?.trim() || tr('3상 380V, 운전 신호 AC 220V', '3-phase 380V, control AC 220V'), tr(`기동 ${formatTime(p.preset ?? 5000, 's')}, 기동 완료 접점 13-14`, `ramp ${formatTime(p.preset ?? 5000, 's')}, top-of-ramp contact 13-14`)].join(', ') };
+    case 'r_pot':
+      return { kind: tr('볼륨 (가변 저항)', 'Potentiometer'), spec: p.spec?.trim() || tr('1 kΩ 1/2 W, 인버터 속도 설정용', '1 kΩ 1/2 W, inverter speed setting') };
     case 'r_motor1':
       return { kind: tr('단상 가역 모터 (콘덴서 운전)', 'Single-phase reversible motor (capacitor run)'), spec: [p.spec?.trim() || 'AC 220V', tr('콘덴서 포함', 'with capacitor')].join(', ') };
     case 'r_diode':

@@ -229,6 +229,8 @@ function useful(edges: { u: number; v: number }[], terminals: Set<number>): Set<
 class Drawer {
   readonly parts: Part[] = [];
   readonly wires: Wire[] = [];
+  /** 실물 단자 번호를 이미 적은 요소 (다리 회로를 나란히 그리며 같은 접점이 다시 나오면 번호를 두 번 적지 않는다) */
+  readonly termed = new Set<number>();
   private n = 0;
   part(type: PartType, x: number, y: number, tag = '', extra: Partial<Part> = {}, rot: Rot = 0): Part {
     const p: Part = { id: `sp${this.n++}`, type, x, y, rot, tag, ...extra };
@@ -273,7 +275,9 @@ function place(x: Expr, cx: number, cy: number, H0: number, d: Drawer, out: Plac
     const top = e.kind === 'load' ? cy + H0 - 5 : cy;
     d.wire([cx, cy], [cx, top + 1]);
     const [ta, tb] = x.rev ? [e.tb, e.ta] : [e.ta, e.tb];
-    d.part(e.sym.type, cx, top + 3, e.sym.tag, { ...e.sym.extra, ...(ta && tb && e.kind !== 'prox' ? { term: `${ta}-${tb}` } : {}) });
+    const stamp = !!ta && !!tb && e.kind !== 'prox' && !d.termed.has(e.id);
+    if (stamp) d.termed.add(e.id);
+    d.part(e.sym.type, cx, top + 3, e.sym.tag, { ...e.sym.extra, ...(stamp ? { term: `${ta}-${tb}` } : {}) });
     d.wire([cx, top + 5], [cx, cy + H0]);
     if (e.kind === 'prox') out.drops.push([cx + 2, top + 5]);
     return;
@@ -342,6 +346,8 @@ const UNSUPPORTED: Partial<Record<PartType, string>> = {
   r_tower: tr('경광등', 'signal tower'),
   r_motor2s: tr('2단 속도 전동기', 'two-speed motor'),
   r_motor1: tr('단상 가역 모터', 'single-phase reversible motor'),
+  r_soft: tr('소프트 스타터', 'soft starter'),
+  r_pot: tr('볼륨', 'potentiometer'),
   r_tk4: tr('PID 온도 조절기', 'PID temperature controller'),
   r_rtd2: tr('측온저항체', 'RTD sensor'),
   r_rtd: tr('측온저항체', 'RTD sensor'),
@@ -456,6 +462,8 @@ function loadSym(p: Part): Sym | null {
     case 'r_fan':
     case 'r_load1':
       return { type: 'load', tag, extra: keep('name', 'watt', 'pf') };
+    case 'r_dcmotor':
+      return { type: 'motor', tag, extra: keep('name', 'watt') };
     case 'coil':
     case 'imp':
     case 'timer':
