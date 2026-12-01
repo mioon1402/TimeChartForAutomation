@@ -1,5 +1,7 @@
 import type { CableMethod, CableSpec, Circuit, Part, PartType, Wire } from './types';
-import { BUS_PHASES, circuitWires, panelSize, partKindName, partPins, pinPositions, PARTS, POLE_IDENTITY } from './parts';
+import { BUS_PHASES, circuitWires, loadRating, panelSize, partKindName, partPins, pinPositions, PARTS, POLE_IDENTITY } from './parts';
+
+export { loadRating };
 import { CircuitModel, runScenario, type CircuitSim, type Conductor } from './engine';
 import { nominalVolt, supplyProblems, systemLabel, systemVolts, type SystemVolts } from './supply';
 import { tr } from '../i18n';
@@ -210,49 +212,9 @@ export function cableText(spec: CableSpec): string {
 
 // ───────────────────────── 부하 · 차단기 ─────────────────────────
 
-/** 용량을 적지 않았을 때의 가정값 (W). 제어 기기는 작게 */
-const DEFAULT_W: Partial<Record<PartType, number>> = {
-  r_load1: 2000,
-  r_load3: 7500,
-  r_motor3: 3700,
-  r_motor6: 3700,
-  r_motor2s: 2200,
-  r_motor1: 90,
-  r_dcmotor: 30,
-  r_soft: 5,
-  motor3: 3700,
-  motor: 200,
-  r_light: 100,
-  lamp: 2,
-  r_lamp: 2,
-  buzzer: 3,
-  coil: 5,
-  timer: 3,
-  r_relay8: 3,
-  r_imp: 3,
-  r_flr: 3,
-  imp: 3,
-  r_timer8: 3,
-  r_my2: 2,
-  r_my4: 2,
-  r_buzzer: 3,
-  r_sol: 6,
-  r_counter: 4,
-  r_plc: 10,
-  r_hmi: 8,
-  r_tc: 5,
-  r_tc8: 5,
-  r_tk4: 8,
-  r_ssr: 0.2,
-  r_fan: 20,
-  r_pbl: 2,
-  r_mc: 10,
-  sol: 6,
-  load: 1000,
-};
+
 
 const THREE: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'r_load3', 'r_motor6']);
-const MOTOR: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'motor', 'r_motor6', 'r_motor2s', 'r_motor1', 'r_dcmotor']);
 const BREAKER: ReadonlySet<PartType> = new Set(['r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'mcb', 'mcb3', 'fuse', 'fuse3', 'r_fuse', 'r_mpcb']);
 
 /** 한전 쪽 (계통) 임피던스의 X/R */
@@ -274,17 +236,6 @@ export function trImpedance(t: Part, v2ll: number, utility: Part | null): { tr: 
   return { tr: [rt, rt * xr], utility: [ru, ru * UTILITY_XR] };
 }
 
-/** 해석에서 부하로 보는 부품의 용량: 유효 전력 (W), 역률, 피상 전력 (VA) */
-export function loadRating(p: Part): { w: number; pf: number; va: number; out: number } | null {
-  const base = p.watt ?? DEFAULT_W[p.type];
-  if (base === undefined || base <= 0) return null;
-  const motor = MOTOR.has(p.type);
-  const pf = Math.min(1, Math.max(0.05, p.pf ?? (motor ? 0.85 : p.type === 'r_load3' ? 0.9 : 1)));
-  const eff = Math.min(1, Math.max(0.05, p.eff ?? (motor ? 0.88 : 1)));
-  // 전동기는 적은 값이 축 출력이라 입력은 효율로 나눈다
-  const w = base / eff;
-  return { w, pf, va: w / pf, out: base };
-}
 
 export function isLightingLoad(p: Part): boolean {
   return p.lighting === true || p.type === 'r_light';

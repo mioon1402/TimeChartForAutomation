@@ -83,6 +83,8 @@ const CAT_ORDER: Partial<Record<PartType, number>> = {
   r_dcmotor: 9,
   r_soft: 3,
   r_pot: 6,
+  r_eocr: 2,
+  r_kwh: 0,
   r_flr: 4,
   r_tank: 7,
   r_smps: 1,
@@ -264,6 +266,10 @@ function kindAndSpec(c: Circuit, tag: string, p: Part, a: number, b: number, mai
       return { kind: tr('직류 전동기 (기어드 모터)', 'DC geared motor'), spec: p.spec?.trim() || 'DC 24V' };
     case 'r_soft':
       return { kind: tr('소프트 스타터', 'Soft starter'), spec: [p.spec?.trim() || tr('3상 380V, 운전 신호 AC 220V', '3-phase 380V, control AC 220V'), tr(`기동 ${formatTime(p.preset ?? 5000, 's')}, 기동 완료 접점 13-14`, `ramp ${formatTime(p.preset ?? 5000, 's')}, top-of-ramp contact 13-14`)].join(', ') };
+    case 'r_eocr':
+      return { kind: tr('전자식 과전류 계전기 (EOCR)', 'Electronic overcurrent relay (EOCR)'), spec: [p.spec?.trim() || tr('관통형, 조작 전원 AC/DC 24-240V', 'through-hole, control AC/DC 24-240V'), p.amps ? tr(`설정 ${p.amps}A`, `set ${p.amps}A`) : '', p.failSafe ? tr('N 모드 (Fail-safe)', 'N mode (fail-safe)') : tr('R 모드', 'R mode'), tr('출력 95-96 · 97-98', 'outputs 95-96, 97-98')].filter(Boolean).join(', ') };
+    case 'r_kwh':
+      return { kind: tr('전력량계 (단상 2선식)', 'kWh meter (single-phase 2-wire)'), spec: p.spec?.trim() || '220V 5(60)A' };
     case 'r_pot':
       return { kind: tr('볼륨 (가변 저항)', 'Potentiometer'), spec: p.spec?.trim() || tr('1 kΩ 1/2 W, 인버터 속도 설정용', '1 kΩ 1/2 W, inverter speed setting') };
     case 'r_motor1':

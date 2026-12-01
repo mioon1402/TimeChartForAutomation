@@ -16,6 +16,15 @@ import { partGuide } from '../src/circuit/guide';
 import { createProject, migrateProject } from '../src/model/project';
 import { circuitExamples } from '../src/circuit/examples';
 import { CIRCUIT_LIGHT, CircuitLayer, PartGlyph, partState } from '../src/render/CircuitSvg';
+import { ChartSvg } from '../src/render/ChartSvg';
+import type { Project } from '../src/model/types';
+import type { PlcConfig } from '../src/plc/types';
+import { checkRules, cycleSummary, sequenceEvents } from '../src/model/analysis';
+import { plcSamples } from '../src/plc/samples';
+import { parseProgram } from '../src/plc/program';
+import { parseDeviceComments } from '../src/plc/comments';
+import { applySimulation, runSimulation } from '../src/plc/simulator';
+import { compileLadder, ilToLadder, readLadder } from '../src/plc/ladder';
 
 /**
  * 오류 잡기: 모든 부품을 혼자 · 무작위로 엮어 모든 기능 (시뮬레이션 · 검사 · 해석 · 변환 · 부품 리스트 · 차트 · 저장 · 그림) 에 넣어 본다.
@@ -204,5 +213,56 @@ describe('깨진 프로젝트 파일 (차트 · 회로 · PLC 설정) 을 읽어
       const p = migrateProject(mutate(proj, 0));
       expect(Array.isArray(p.signals)).toBe(true);
       if (p.circuit) everything(p.circuit);
+      chartAndRules(p);
+    });
+});
+
+/** 차트 그림 · 규칙 검사 · 사이클 요약 · 시퀀스 사건 */
+function chartAndRules(p: Project): void {
+  renderToStaticMarkup(createElement(ChartSvg, { project: p }));
+  checkRules(p);
+  cycleSummary(p);
+  sequenceEvents(p);
+}
+
+describe('깨진 PLC 설정 · 차트 (자극 · 설비 모델 · 래더 · 주석 · 규칙) 을 읽어도', () => {
+  const junk = [null, 0, -5, 1e12, '', 'x', [], {}, true, [null], { t: 'a' }, { mode: 'wave', points: [null] }, { type: 'axis' }];
+  for (let seed = 1; seed <= 40; seed++)
+    it(`씨앗 ${seed}`, () => {
+      const r = rng(9000 + seed);
+      const pick = <T>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
+      const sample = pick(plcSamples());
+      const cfg: PlcConfig = { dialect: sample.dialect, source: sample.source, comments: sample.comments, sim: { ...sample.sim, duration: Math.min(sample.sim.duration, 3000) } };
+      if (sample.dialect === 'mitsubishi' || sample.dialect === 'ls') Object.assign(cfg, { view: 'ladder', ladder: ilToLadder(sample.source, sample.dialect).ladder });
+      const prog0 = parseProgram(cfg.source, cfg.dialect, parseDeviceComments(cfg.comments, cfg.dialect));
+      const proj0 = applySimulation({ ...createProject(), plc: cfg }, prog0, cfg.sim, runSimulation(prog0, cfg.sim));
+      proj0.annotations = [
+        { id: 'a1', type: 'marker', t: 100, label: 'M' },
+        { id: 'a2', type: 'note', signalId: proj0.signals[0]?.id ?? null, t: 200, text: 'n' },
+        { id: 'a3', type: 'dimension', signalId: null, t1: 0, t2: 500, label: '' },
+        ...(proj0.signals.length > 1 ? [{ id: 'a4', type: 'arrow' as const, from: { signalId: proj0.signals[0].id, t: 0 }, to: { signalId: proj0.signals[1].id, t: 100 }, label: '' }] : []),
+      ];
+      proj0.rules = [
+        { id: 'r1', type: 'cycle', name: 'c', max: 5000 },
+        { id: 'r2', type: 'exclusive', name: 'x', a: proj0.signals[0]?.id ?? '', b: proj0.signals[1]?.id ?? '' },
+        { id: 'r3', type: 'pulse', name: 'p', signal: proj0.signals[0]?.id ?? '', level: 1, min: 10 },
+        { id: 'r4', type: 'delay', name: 'd', fromSignal: proj0.signals[0]?.id ?? '', fromEdge: 'rise', toSignal: proj0.signals[1]?.id ?? '', toEdge: 'fall', max: 100 },
+      ];
+      const mutate = (o: unknown, depth: number): unknown => {
+        if (depth > 6 || o === null || typeof o !== 'object') return r() < 0.06 ? pick(junk) : o;
+        if (Array.isArray(o)) return o.map((x) => mutate(x, depth + 1));
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(o)) out[k] = depth === 0 && k === 'format' ? v : r() < 0.05 ? pick(junk) : mutate(v, depth + 1);
+        return out;
+      };
+      const p = migrateProject(mutate(JSON.parse(JSON.stringify(proj0)), 0));
+      chartAndRules(p);
+      if (p.plc) {
+        const prog = parseProgram(p.plc.source, p.plc.dialect, parseDeviceComments(p.plc.comments, p.plc.dialect));
+        const sim = { ...p.plc.sim, duration: Math.min(p.plc.sim.duration, 5000) };
+        chartAndRules(applySimulation(p, prog, sim, runSimulation(prog, sim)));
+        const lad = readLadder(p.plc.ladder);
+        if (lad && (p.plc.dialect === 'mitsubishi' || p.plc.dialect === 'ls')) compileLadder(lad, p.plc.dialect);
+      }
     });
 });

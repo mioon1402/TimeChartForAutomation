@@ -1157,6 +1157,16 @@ function PropsPane({
           {(p.type === 'sk' || p.type === 'r_sk') && <SkProps p={p} set={set} />}
           {p.type === 'r_vfd' && <VfdProps p={p} set={set} />}
           {p.type === 'r_tank' && <TankProps p={p} set={set} />}
+          {p.type === 'r_eocr' && (
+            <>
+              <Field label={tr('동작 모드', 'Mode')} hint={tr('R: 평소 95-96 닫힘, 트립하면 95-96 열림 · 97-98 닫힘 (THR 과 같음). N (Fail-safe): 조작 전원이 들어오면 95-96 열림 · 97-98 닫힘, 트립 · 정전이면 되돌아감 — 이때는 97-98 을 조작 회로에 직렬로', 'R: 95-96 closed normally, opens on trip. N (fail-safe): with control power 95-96 opens and 97-98 closes; a trip or power loss reverses it — wire 97-98 in series then')}>
+                <Select value={p.failSafe ? 'n' : 'r'} onChange={(v) => set({ failSafe: v === 'n' || undefined })} options={[{ value: 'r', label: tr('R 모드 (기본)', 'R mode (default)') }, { value: 'n', label: tr('N 모드 (Fail-safe)', 'N mode (fail-safe)') }]} />
+              </Field>
+              <Field label={tr('설정 전류 (A)', 'Set current (A)')}>
+                <NumberInput value={p.amps} allowEmpty min={0.1} max={1000} step={0.5} onChange={(v) => set({ amps: v && v > 0 ? v : undefined })} />
+              </Field>
+            </>
+          )}
           {p.type === 'r_pot' && (
             <Field label={tr('손잡이 자리 (%)', 'Knob position (%)')} hint={tr('0 = 반시계 끝, 100 = 시계 끝. 인버터는 이 비율 × 기본 주파수', '0 = fully CCW, 100 = fully CW; the inverter runs at this share of its base frequency')}>
               <NumberInput value={p.pct ?? 50} min={0} max={100} step={5} onChange={(v) => v !== undefined && set({ pct: Math.min(100, Math.max(0, v)) })} />

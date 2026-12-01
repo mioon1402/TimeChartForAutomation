@@ -1470,6 +1470,77 @@ export function PotGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
   );
 }
 
+/** EOCR (전자식 과전류 계전기): 관통 구멍 3개, 표시창 · 램프 (전원 · 트립), 위 95 · 97 · A1, 아래 96 · 98 · A2 */
+export function EocrGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const e = st.eocr;
+  return (
+    <g>
+      <rect x={-64} y={-74} width={248} height={148} rx={6} fill="#e5e7eb" stroke="#9ca3af" />
+      {[-40, 0, 40].map((x, i) => (
+        <g key={x}>
+          <path d={`M${x},-60V60`} stroke="#6b7280" strokeWidth={3} strokeDasharray="4 3" />
+          <circle cx={x} cy={0} r={13} fill="#1f2937" stroke="#111827" />
+          <circle cx={x} cy={0} r={6} fill="#6b7280" />
+          <Screw x={x} y={-60} />
+          <Screw x={x} y={60} />
+          <Label x={x} y={-42} text={`L${i + 1}`} size={7.5} weight={800} fill="#475569" />
+          <Label x={x} y={50} text={`T${i + 1}`} size={7.5} weight={800} fill="#475569" />
+        </g>
+      ))}
+      {[
+        [80, '95', '96'],
+        [120, '97', '98'],
+        [160, 'A1', 'A2'],
+      ].map(([x, a, b]) => (
+        <g key={a as string}>
+          <Screw x={x as number} y={-60} ring="grey" />
+          <Screw x={x as number} y={60} ring="grey" />
+          <Label x={x as number} y={-42} text={a as string} size={7.5} weight={800} fill="#475569" />
+          <Label x={x as number} y={50} text={b as string} size={7.5} weight={800} fill="#475569" />
+        </g>
+      ))}
+      <rect x={64} y={-30} width={112} height={56} rx={4} fill="#1f2937" />
+      <Label x={120} y={-14} text="EOCR" size={9} weight={800} fill="#e5e7eb" />
+      <circle cx={88} cy={6} r={5} fill={e?.pw ? '#22c55e' : '#475569'} />
+      <Label x={88} y={20} text="PWR" size={6} weight={800} fill="#cbd5e1" />
+      <circle cx={120} cy={6} r={5} fill={e?.trip ? '#ef4444' : '#475569'} />
+      <Label x={120} y={20} text="TRIP" size={6} weight={800} fill="#cbd5e1" />
+      <Label x={156} y={10} text={p.failSafe ? 'N' : 'R'} size={11} weight={800} fill="#fde047" />
+      <Label x={190} y={-60} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={190} lines={[p.name, p.amps ? `${p.amps} A` : '', p.failSafe ? tr('N 모드 (Fail-safe)', 'N mode') : tr('R 모드', 'R mode')]} c={c} />
+    </g>
+  );
+}
+
+/** 전력량계 (단상 2선식): 표시창에 센 전력량 (kWh), 위 1S · 3S (전원측), 아래 1L · 3L (부하측) */
+export function KwhGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const v = st.kwh ?? 0;
+  const text = v >= 100 ? v.toFixed(1) : v.toFixed(3);
+  return (
+    <g>
+      <rect x={-62} y={-96} width={124} height={192} rx={8} fill="#f8fafc" stroke="#94a3b8" />
+      <rect x={-50} y={-62} width={100} height={36} rx={4} fill="#0f172a" />
+      <Label x={44} y={-38} text={text} anchor="end" size={14} weight={800} fill="#4ade80" />
+      <Label x={0} y={-12} text="kWh" size={9} weight={800} fill="#334155" />
+      <circle cx={0} cy={14} r={5} fill={(st.amp ?? 0) > 0 || v > 0 ? '#ef4444' : '#cbd5e1'} />
+      <Label x={0} y={32} text="1φ2W 220V" size={7} fill="#64748b" />
+      {[
+        [-20, '1S', '1L'],
+        [20, '3S', '3L'],
+      ].map(([x, a, b]) => (
+        <g key={a as string}>
+          <Screw x={x as number} y={-80} />
+          <Screw x={x as number} y={80} />
+          <Label x={x as number} y={-68} text={a as string} size={7} weight={800} fill="#475569" />
+          <Label x={x as number} y={66} text={b as string} size={7} weight={800} fill="#475569" />
+        </g>
+      ))}
+      <Label x={68} y={-80} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={68} lines={[p.name]} c={c} />
+    </g>
+  );
+}
+
 export function FuseGlyph({ p, st }: { p: Part; st: PartState }) {
   return (
     <g>

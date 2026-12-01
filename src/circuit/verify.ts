@@ -31,7 +31,7 @@ const FEED: ReadonlySet<PartType> = new Set(['r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc
 const PROX: ReadonlySet<PartType> = new Set(['prox', 'r_prox']);
 const SMPS: ReadonlySet<PartType> = new Set(['smps', 'r_smps']);
 /** 전원에 바로 물려 있어도 되는 것 (보호 장치 · 단자 · 모선) */
-const PASSIVE: ReadonlySet<PartType> = new Set([...FEED, 'src', 'src3', 'r_term', 'r_tb', 'r_bus', 'r_nbar', 'r_kepco', 'r_tr3', 'r_panel', 'text', 'r_am']);
+const PASSIVE: ReadonlySet<PartType> = new Set([...FEED, 'src', 'src3', 'r_term', 'r_tb', 'r_bus', 'r_nbar', 'r_kepco', 'r_tr3', 'r_panel', 'text', 'r_am', 'r_kwh']);
 
 class Groups {
   private readonly parent: Int32Array;
@@ -67,7 +67,7 @@ const COLOR_NAME: Record<WireColor, [string, string]> = {
 /** 기기에 적힌 정격 전압: 교류 · 직류와 전압 범위 (없으면 null) */
 export function ratedVoltage(p: Part): { kind: 'ac' | 'dc' | 'any'; lo: number; hi: number; text: string } | null {
   // 덮개에 AC 220V 가 적혀 나오는 기기는 사양을 비워도 그 전압으로 본다
-  const shown = p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_mc' || p.type === 'r_imp' || p.type === 'r_flr' || p.type === 'r_soft' ? 'AC 220V' : p.type === 'r_dcmotor' ? 'DC 24V' : p.type === 'r_counter' || p.type === 'r_tc' || p.type === 'r_tc8' || p.type === 'r_tk4' ? 'AC 100-240V' : p.type === 'r_sk' || p.type === 'sk' ? 'AC 250V' : p.type === 'r_ssr' ? 'DC 4-32V' : p.type === 'r_sol' || p.type === 'r_plc' || p.type === 'r_hmi' ? 'DC 24V' : '';
+  const shown = p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_mc' || p.type === 'r_imp' || p.type === 'r_flr' || p.type === 'r_soft' ? 'AC 220V' : p.type === 'r_dcmotor' ? 'DC 24V' : p.type === 'r_counter' || p.type === 'r_tc' || p.type === 'r_tc8' || p.type === 'r_tk4' ? 'AC 100-240V' : p.type === 'r_eocr' ? 'AC/DC 24-240V' : p.type === 'r_sk' || p.type === 'sk' ? 'AC 250V' : p.type === 'r_ssr' ? 'DC 4-32V' : p.type === 'r_sol' || p.type === 'r_plc' || p.type === 'r_hmi' ? 'DC 24V' : '';
   const text = p.spec?.trim() || shown;
   if (text) {
     const m = /(\d+(?:\.\d+)?)\s*(?:[~\-–]\s*(\d+(?:\.\d+)?))?\s*V/i.exec(text);
@@ -96,8 +96,8 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
   const feedPole = (k: (typeof model.conductors)[number]) => FEED.has(k.part.type) && !(k.part.type === 'r_mpcb' && k.ia >= 3);
   for (const k of model.conductors) {
     all.union(k.a, k.b);
-    if ((k.always || k.part.type === 'r_tb' || k.part.type === 'r_nbar' || k.part.type === 'r_am') && !FEED.has(k.part.type)) bare.union(k.a, k.b);
-    if (k.always || k.part.type === 'r_tb' || k.part.type === 'r_nbar' || k.part.type === 'r_fuse' || k.part.type === 'r_am') {
+    if ((k.always || k.part.type === 'r_tb' || k.part.type === 'r_nbar' || k.part.type === 'r_am' || k.part.type === 'r_kwh') && !FEED.has(k.part.type)) bare.union(k.a, k.b);
+    if (k.always || k.part.type === 'r_tb' || k.part.type === 'r_nbar' || k.part.type === 'r_fuse' || k.part.type === 'r_am' || k.part.type === 'r_kwh') {
       tie.union(k.a, k.b);
       feed.union(k.a, k.b);
     } else if (feedPole(k)) feed.union(k.a, k.b);

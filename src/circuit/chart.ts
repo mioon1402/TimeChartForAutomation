@@ -102,6 +102,10 @@ function defaultName(p: Part): string {
       return t_('소프트 스타터', 'Soft starter');
     case 'r_pot':
       return t_('볼륨', 'Potentiometer');
+    case 'r_eocr':
+      return t_('EOCR 트립', 'EOCR trip');
+    case 'r_kwh':
+      return t_('전력량계', 'kWh meter');
     case 'r_tank':
       return t_('수조', 'Tank');
     case 'r_tc':
@@ -393,6 +397,13 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
       if (both) out.push({ ...bit(tr, 'output', G.out), kind: 'bus', points: normalize(p.map((q) => ({ t: q.t, v: q.v === 'FWD' ? fwd : q.v === 'REV' ? rev : '0' })), 'bus', '0') });
       else out.push(bit(tr, 'output', G.out, { points: normalize(p.map((q) => ({ t: q.t, v: q.v === '0' ? 0 : 1 })), 'bit', 0), onLabel: p.some((q) => q.v === 'REV') ? rev : t_('운전', 'RUN'), offLabel: t_('정지', 'STOP') }));
     } else out.push(bit(tr, 'output', G.out, tr.part.type === 'lamp' || tr.part.type === 'r_lamp' || tr.part.type === 'r_light' ? { onLabel: t_('점등', 'ON'), offLabel: t_('소등', 'OFF') } : {}));
+  }
+  // 전력량계: 센 전력량 (kWh, 부하가 켜진 동안 기울기로 오름)
+  for (const tr of res.tracks.filter((t) => t.kind === 'kwh')) {
+    const p = normalize(tr.points.filter((q) => q.t <= until + 1e-9), 'analog', 0);
+    const top = Math.max(0.01, ...p.map((q) => Number(q.v)));
+    const steps = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+    out.push({ ...bit(tr, 'output', t_('전력량', 'Energy'), { address: `${tr.tag}.kWh`, name: `${tr.part.name?.trim() || t_('전력량계', 'kWh meter')} (kWh)` }), kind: 'analog', points: p, analogMin: 0, analogMax: steps.find((x) => x >= top) ?? Math.ceil(top), unit: 'kWh' });
   }
   // 볼륨: 손잡이 자리 (%)
   for (const tr of res.tracks.filter((t) => t.kind === 'pot'))

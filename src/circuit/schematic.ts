@@ -348,6 +348,7 @@ const UNSUPPORTED: Partial<Record<PartType, string>> = {
   r_motor1: tr('단상 가역 모터', 'single-phase reversible motor'),
   r_soft: tr('소프트 스타터', 'soft starter'),
   r_pot: tr('볼륨', 'potentiometer'),
+  r_eocr: 'EOCR',
   r_tk4: tr('PID 온도 조절기', 'PID temperature controller'),
   r_rtd2: tr('측온저항체', 'RTD sensor'),
   r_rtd: tr('측온저항체', 'RTD sensor'),
@@ -363,7 +364,7 @@ const UNSUPPORTED: Partial<Record<PartType, string>> = {
 /** 온도 기기의 온도 변화 설정 (묶음 · 연결 부하 · 속도) */
 const TEMP_KEYS = ['zone', 'tLoad', 'tLoadCool', 'amb', 'tmax', 'rise', 'fall', 'lag', 't0'] as const;
 /** 선과 같은 것 (단자대 · 바 · 전류계) */
-const WIRE_LIKE = new Set<PartType>(['r_tb', 'r_nbar', 'r_am']);
+const WIRE_LIKE = new Set<PartType>(['r_tb', 'r_nbar', 'r_am', 'r_kwh']);
 
 function poleIndex(k: Conductor): number {
   return (partPoles(k.part) ?? []).findIndex(([i, j]) => i === k.ia && j === k.ib);
