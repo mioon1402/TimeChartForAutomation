@@ -438,6 +438,10 @@ export const PARTS: Record<PartType, PartDef> = {
       pin(6, 6, 'RM'),
       pin(8, 6, 'RL'),
       pin(10, 6, 'SD'),
+      // 아날로그 속도 입력 (볼륨): 10 = +5V, 2 = 신호, 5 = 공통 (오른쪽 옆면)
+      pin(12, -2, '10'),
+      pin(12, 0, '2'),
+      pin(12, 2, '5'),
     ],
     poles: [
       [6, 4],
@@ -445,7 +449,7 @@ export const PARTS: Record<PartType, PartDef> = {
     ],
     polesNc: [false, true],
     operate: 'toggle',
-    box: [-9.6, -7, 11.4, 7],
+    box: [-9.6, -7, 12.8, 7],
     prefix: 'INV',
   },
   // 임펄스 릴레이 (래칭 · 텔레럽터, DIN 레일 모듈): 위 A1 · 13 · 21, 아래 A2 · 14 · 22. 코일 펄스마다 13-14 a · 21-22 b 가 바뀌고 전원이 없어도 유지
@@ -507,6 +511,27 @@ export const PARTS: Record<PartType, PartDef> = {
   r_tower: { type: 'r_tower', cat: 'output', pins: [pin(-4, 6, 'COM'), pin(-2, 6, 'R'), pin(0, 6, 'Y'), pin(2, 6, 'G'), pin(4, 6, 'BZ')], box: [-5, -10, 5, 7.2], prefix: 'TL' },
   // 2단 속도 전동기 (다알란더): 위 1U 1V 1W (저속 Δ), 아래 2U 2V 2W (고속 YY: 1U 1V 1W 를 한데 묶음), PE
   r_motor2s: { type: 'r_motor2s', cat: 'output', pins: [pin(-2, -4, '1U'), pin(0, -4, '1V'), pin(2, -4, '1W'), pin(-2, 4, '2U'), pin(0, 4, '2V'), pin(2, 4, '2W'), pin(5, 0, 'PE')], load: true, box: [-6.5, -5, 6, 5], prefix: 'M' },
+  // 직류 전동기 (DC 24V 기어드 모터): 리드선 + (빨강) · − (검정). 극성을 바꾸면 반대로 돈다
+  r_dcmotor: { type: 'r_dcmotor', cat: 'output', pins: [pin(-1, -3, '+'), pin(1, -3, '-')], load: true, box: [-4.4, -4, 4.4, 3], prefix: 'M' },
+  // 소프트 스타터: 위 1/L1 3/L2 5/L3 · A1 · 13, 아래 2/T1 4/T2 6/T3 · A2 · 14. A1-A2 에 운전 신호 (AC 220V) 가 들어오면 기동 시간 동안 전압을 올리며 기동하고, 다 오르면 13-14 (TOR) 가 닫힌다
+  r_soft: {
+    type: 'r_soft',
+    cat: 'relay',
+    pins: [pin(-2, -4, '1/L1'), pin(0, -4, '3/L2'), pin(2, -4, '5/L3'), pin(4, -4, 'A1'), pin(6, -4, '13'), pin(-2, 4, '2/T1'), pin(0, 4, '4/T2'), pin(2, 4, '6/T3'), pin(4, 4, 'A2'), pin(6, 4, '14')],
+    poles: [
+      [0, 5],
+      [1, 6],
+      [2, 7],
+      [4, 9],
+    ],
+    polesNc: [false, false, false, false],
+    selfCoil: [3, 8],
+    load: true,
+    box: [-3.4, -5.4, 7.2, 5.4],
+    prefix: 'SST',
+  },
+  // 볼륨 (가변 저항 1 kΩ, 인버터 속도 설정): 아래 1 · 2 (와이퍼) · 3. 손잡이를 시계 방향 (3 쪽) 으로 돌릴수록 2 의 전압이 오른다
+  r_pot: { type: 'r_pot', cat: 'switch', pins: [pin(-2, 2, '1'), pin(0, 2, '2'), pin(2, 2, '3')], box: [-3, -3, 3, 3], prefix: 'VR' },
   // 단상 가역 모터 (인덕션 · 리버시블, 콘덴서 운전): C (공통) · A (정) · B (역) · PE. 콘덴서는 A-B 사이 (기기와 함께)
   r_motor1: { type: 'r_motor1', cat: 'output', pins: [pin(-2, -3, 'C'), pin(0, -3, 'A'), pin(2, -3, 'B'), pin(4, 1, 'PE')], load: true, box: [-5.6, -4, 5, 4.4], prefix: 'M' },
   r_sol: { type: 'r_sol', cat: 'output', pins: [pin(-1, 2, '1'), pin(1, 2, '2')], load: true, box: [-2.9, -3.4, 2.9, 2.9], prefix: 'SOL' },
@@ -689,7 +714,7 @@ export const PARTS: Record<PartType, PartDef> = {
 };
 
 /** 실물 배선도 기기 */
-export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1']);
+export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot']);
 
 /** 부스바: 막대 수, 길이 (칸) */
 export function busSize(p: Part): { bars: number; len: number } {
@@ -776,7 +801,8 @@ export function pos3Labels(p: Pick<Part, 'pos3'>): [string, string, string] {
 }
 
 /** 조작 순서의 동작 이름 (3단 셀렉터는 자리 이름) */
-export function opActionLabel(action: 'press' | 'on' | 'off' | 'left' | 'right' | 'temp' | 'leak' | 'level', part?: Part, op?: { value?: number; hold?: number }): string {
+export function opActionLabel(action: 'press' | 'on' | 'off' | 'left' | 'right' | 'temp' | 'leak' | 'level' | 'set', part?: Part, op?: { value?: number; hold?: number }): string {
+  if (action === 'set') return `${tr('볼륨', 'Pot')} → ${op?.value ?? 0}%`;
   if (action === 'temp') return `${tr('온도', 'Temp.')} → ${op?.value ?? 0}℃${op?.hold ? ` (${formatTime(op.hold, 's')})` : ''}`;
   if (action === 'level') return `${tr('수위', 'Level')} → ${op?.value ?? 0}%${op?.hold ? ` (${formatTime(op.hold, 's')})` : ''}`;
   if (action === 'leak') {
@@ -1118,7 +1144,13 @@ export function partKindName(type: PartType): string {
     case 'r_motor2s':
       return tr('2단 속도 전동기 (다알란더)', 'Two-speed motor (Dahlander)');
     case 'r_motor1':
-      return tr('단상 가역 모터 (콘덴서)', 'Single-phase reversible motor'); 
+      return tr('단상 가역 모터 (콘덴서)', 'Single-phase reversible motor');
+    case 'r_dcmotor':
+      return tr('직류 전동기 (DC 24V)', 'DC motor (24 V)');
+    case 'r_soft':
+      return tr('소프트 스타터', 'Soft starter');
+    case 'r_pot':
+      return tr('볼륨 (가변 저항)', 'Potentiometer'); 
     case 'r_smps':
       return tr('SMPS (DC 24V 전원)', 'SMPS (24 V DC supply)');
     case 'r_prox':
@@ -1269,6 +1301,7 @@ export function palette(): PaletteGroup[] {
         it('r_timer8', tr('인터벌 (원샷) 타이머', 'Interval (one-shot) timer'), { sock: 'pf', timerMode: 'interval', preset: 3000 }, 'rt8-int'),
         it('r_counter', tr('카운터 (프리셋)', 'Counter (preset)'), { count: 5 }),
         it('r_flr', tr('플로트리스 릴레이 (수위)', 'Floatless level relay')),
+        it('r_soft', tr('소프트 스타터', 'Soft starter'), { preset: 5000 }),
         it('r_tc', tr('온도 조절기 (48×48)', 'Temperature controller (48×48)'), { sv: 60, hys: 2, alarm: 80 }),
         it('r_tc8', tr('온도 조절기 8핀 (T3S 꼴 · Pt100)', 'Temp. controller 8-pin (T3S type, Pt100)'), { sv: 60, hys: 2 }),
         it('r_tk4', tr('PID 온도 조절기 (TK4S 꼴)', 'PID temp. controller (TK4S type)'), { sv: 60, hys: 2, alarm: 80 }),
@@ -1276,6 +1309,7 @@ export function palette(): PaletteGroup[] {
         it('r_tsw', tr('24시간 타임 스위치', '24-h time switch'), { sched: [[18 * 3600000, 23 * 3600000]] }),
         it('r_sol', tr('솔레노이드 밸브', 'Solenoid valve')),
         it('r_vfd', tr('인버터 (VFD)', 'Inverter (VFD)')),
+        it('r_pot', tr('볼륨 (인버터 속도 설정)', 'Potentiometer (inverter speed)'), { pct: 50 }),
       ],
     },
     {
@@ -1329,6 +1363,7 @@ export function palette(): PaletteGroup[] {
         it('r_motor6', tr('3상 전동기 6단자 (Y-Δ)', '3-ph motor, 6 leads (Y-Δ)')),
         it('r_motor2s', tr('2단 속도 전동기 (다알란더)', 'Two-speed motor (Dahlander)')),
         it('r_motor1', tr('단상 가역 모터 (콘덴서)', 'Single-phase reversible motor')),
+        it('r_dcmotor', tr('직류 전동기 (DC 24V)', 'DC motor (24 V)')),
         it('r_tower', tr('경광등 (적 · 황 · 녹 + 부저)', 'Signal tower (R, Y, G + buzzer)')),
       ],
     },

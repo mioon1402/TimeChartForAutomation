@@ -218,6 +218,8 @@ const DEFAULT_W: Partial<Record<PartType, number>> = {
   r_motor6: 3700,
   r_motor2s: 2200,
   r_motor1: 90,
+  r_dcmotor: 30,
+  r_soft: 5,
   motor3: 3700,
   motor: 200,
   r_light: 100,
@@ -250,7 +252,7 @@ const DEFAULT_W: Partial<Record<PartType, number>> = {
 };
 
 const THREE: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'r_load3', 'r_motor6']);
-const MOTOR: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'motor', 'r_motor6', 'r_motor2s', 'r_motor1']);
+const MOTOR: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'motor', 'r_motor6', 'r_motor2s', 'r_motor1', 'r_dcmotor']);
 const BREAKER: ReadonlySet<PartType> = new Set(['r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'mcb', 'mcb3', 'fuse', 'fuse3', 'r_fuse', 'r_mpcb']);
 
 /** 한전 쪽 (계통) 임피던스의 X/R */

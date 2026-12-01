@@ -68,6 +68,9 @@ export type PartType =
   | 'r_tower' // 경광등 (타워 램프): COM 과 R (적) · Y (황) · G (녹) · BZ (부저)
   | 'r_motor2s' // 2단 속도 전동기 (다알란더): 1U 1V 1W 에 전원 = 저속 (Δ), 2U 2V 2W 에 전원 + 1U 1V 1W 단락 = 고속 (YY)
   | 'r_motor1' // 단상 가역 모터 (콘덴서 운전): C (공통) 와 A 에 전원 = 정회전, C 와 B = 역회전 (콘덴서는 A-B 사이)
+  | 'r_dcmotor' // 직류 전동기 (DC 24V 기어드 모터): 리드선 + · −, 극성을 바꾸면 반대로 돈다
+  | 'r_soft' // 소프트 스타터: 주접점 1 3 5 → 2 4 6, 운전 신호 A1 · A2, 기동 완료 (TOR) 13-14
+  | 'r_pot' // 볼륨 (가변 저항, 인버터 속도 설정): 1 · 2 (와이퍼) · 3
   | 'r_smps' // SMPS (실물): L N FG → +V -V
   | 'r_prox' // 근접 · 광전 센서 3선식 (실물): 갈색 +, 검정 출력, 파랑 0V
   | 'r_prox2' // 근접 센서 2선식 (실물): 갈색 · 파랑 두 선이 부하와 직렬 (스위치처럼). 직류는 갈색이 + 쪽
@@ -272,6 +275,8 @@ export interface Part {
   fall?: number;
   /** 지연 시간 (s, 없으면 0): 부하를 켜고 끈 뒤 센서 온도가 바뀌기 시작할 때까지 (열이 퍼지는 시간). 있으면 ON/OFF 제어가 설정을 넘친다 */
   lag?: number;
+  /** 볼륨: 손잡이 자리 (%, 없으면 50) */
+  pct?: number;
   /** 수조: 처음 수위 (%, 없으면 50) */
   lv0?: number;
   /** 수조: 전극봉 끝의 높이 (바닥에서 %, 없으면 E1 80 · E2 40 · E3 10). 물이 이 높이 이상이면 그 전극이 잠긴다 */
@@ -333,9 +338,10 @@ export interface OpStep {
    * press = 눌렀다 뗌 (hold 동안), on = 켬·누른 채 유지, off = 끔·뗌 (3단 셀렉터는 가운데), left · right = 3단 셀렉터를 왼쪽 · 오른쪽으로,
    * temp = 온도 기기의 온도를 value (℃) 로 (hold 동안 일정하게 바뀜, 0 이면 바로),
    * leak = 기기의 누전 (절연 불량: 충전부가 외함에 닿음, value = 절연 저항 Ω, hold 동안, 0 이면 끝까지),
-   * level = 수조의 수위를 value (%) 로 (hold 동안 일정하게 바뀜, 0 이면 바로)
+   * level = 수조의 수위를 value (%) 로 (hold 동안 일정하게 바뀜, 0 이면 바로),
+   * set = 볼륨을 value (%) 로 돌림
    */
-  action: 'press' | 'on' | 'off' | 'left' | 'right' | 'temp' | 'leak' | 'level';
+  action: 'press' | 'on' | 'off' | 'left' | 'right' | 'temp' | 'leak' | 'level' | 'set';
   hold: number;
   /** temp: 바꿀 온도 (℃), leak: 절연 저항 (Ω, 0 = 완전 지락), level: 수위 (%) */
   value?: number;

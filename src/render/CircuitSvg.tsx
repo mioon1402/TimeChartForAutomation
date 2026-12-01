@@ -5,7 +5,7 @@ import { airDriven, CircuitModel, normTag, tagKey, type CircuitSim, type TagKind
 import { AirSupplyGlyph, FlowCtrlGlyph, FrlGlyph, ProxGlyph, SmpsGlyph, TUBE, TUBE_P, ValveGlyph } from './PneuSymbols';
 import { contactNumbers, parseTerm } from '../circuit/contacts';
 import { planGroups } from '../circuit/plan';
-import { DiodeGlyph, FlrGlyph, TankGlyph, MpcbGlyph, TowerGlyph, Motor2sGlyph, Motor1Glyph, ImpGlyph, SkGlyph, VfdGlyph, BusGlyph, CounterGlyph, HmiGlyph, RPlcGlyph, Rtd2Glyph, RtdGlyph, Tc8Glyph, Tk4Glyph, TcGlyph, ThermoGlyph, Prox2Glyph, Ss3Glyph, SsrGlyph, KepcoGlyph, VcbGlyph, TrGlyph, MyRelayGlyph, FuseGlyph, RSmpsGlyph, RProxGlyph, LsGlyph, FswGlyph, FloatGlyph, PswGlyph, PblGlyph, BuzzerGlyph, SolGlyph, FanGlyph, NbarGlyph, MeterGlyph, DuctGlyph, RailGlyph, OutletGlyph, Motor6Glyph, EstopGlyph, LightGlyph, LoadGlyph, PanelGlyph, PanelTitle, panelTitleWidth, Sw3Glyph, SwGlyph, TswGlyph, McbGlyph, McGlyph, PbGlyph, Relay8Glyph, RLampGlyph, RMotorGlyph, SsGlyph, TbGlyph, TermGlyph, Timer8Glyph, ThrGlyph, WIRE_HEX } from './RealSymbols';
+import { DiodeGlyph, FlrGlyph, TankGlyph, MpcbGlyph, TowerGlyph, Motor2sGlyph, Motor1Glyph, DcMotorGlyph, SoftGlyph, PotGlyph, ImpGlyph, SkGlyph, VfdGlyph, BusGlyph, CounterGlyph, HmiGlyph, RPlcGlyph, Rtd2Glyph, RtdGlyph, Tc8Glyph, Tk4Glyph, TcGlyph, ThermoGlyph, Prox2Glyph, Ss3Glyph, SsrGlyph, KepcoGlyph, VcbGlyph, TrGlyph, MyRelayGlyph, FuseGlyph, RSmpsGlyph, RProxGlyph, LsGlyph, FswGlyph, FloatGlyph, PswGlyph, PblGlyph, BuzzerGlyph, SolGlyph, FanGlyph, NbarGlyph, MeterGlyph, DuctGlyph, RailGlyph, OutletGlyph, Motor6Glyph, EstopGlyph, LightGlyph, LoadGlyph, PanelGlyph, PanelTitle, panelTitleWidth, Sw3Glyph, SwGlyph, TswGlyph, McbGlyph, McGlyph, PbGlyph, Relay8Glyph, RLampGlyph, RMotorGlyph, SsGlyph, TbGlyph, TermGlyph, Timer8Glyph, ThrGlyph, WIRE_HEX } from './RealSymbols';
 import { wireNoLabels, wiringList } from '../circuit/wiring';
 import type { PowerState } from '../circuit/power';
 import { FONT } from './layout';
@@ -73,6 +73,8 @@ export interface PartState {
   mode?: 'Y' | 'D' | 'L' | 'H';
   /** 경광등: 단마다 켜졌나 (R · Y · G · BZ) */
   tower?: boolean[];
+  /** 볼륨: 손잡이 자리 (%) */
+  pct?: number;
   /** 3단 셀렉터 자리 (-1 왼쪽, 0 가운데, 1 오른쪽) */
   sel?: -1 | 0 | 1;
   /** 8핀 온도 조절기: 측온저항체가 이어지지 않음 (oPEn) */
@@ -104,6 +106,7 @@ export function partState(p: Part, model: CircuitModel, sim: CircuitSim | null):
   if (p.type === 'r_vfd' && sim) st.vfd = sim.vfdView(p.id);
   if (p.type === 'r_tank' && sim) st.level = sim.tankLevel(tagKey(p));
   if (p.type === 'r_tower' && sim) st.tower = sim.towerOn.get(p.id);
+  if (p.type === 'r_pot' && sim) st.pct = sim.pot.get(tagKey(p));
   return st;
 }
 
@@ -135,7 +138,7 @@ function partStateCore(p: Part, model: CircuitModel, sim: CircuitSim | null): Pa
     dir: sim.motorDir.get(p.id) ?? 0,
     mode: sim.motorMode.get(p.id),
     openPhase: sim.openPhase.has(p.id),
-    timer: p.type === 'timer' || p.type === 'r_timer8' ? sim.timerView(tag) : null,
+    timer: p.type === 'timer' || p.type === 'r_timer8' || p.type === 'r_soft' ? sim.timerView(tag) : null,
     pos: p.type === 'cyl' ? sim.cylPos(tag) : 0,
     link: model.tagKind.get(tag),
     tsw: p.type === 'r_tsw' ? sim.tsw.get(tag) : undefined,
@@ -378,6 +381,12 @@ export function PartGlyph({ part: p, st, c, sensors }: { part: Part; st: PartSta
       return <Motor2sGlyph p={p} st={st} c={c} />;
     case 'r_motor1':
       return <Motor1Glyph p={p} st={st} c={c} />;
+    case 'r_dcmotor':
+      return <DcMotorGlyph p={p} st={st} c={c} />;
+    case 'r_soft':
+      return <SoftGlyph p={p} st={st} c={c} />;
+    case 'r_pot':
+      return <PotGlyph p={p} st={st} c={c} />;
     case 'fuse3':
       return (
         <g>
