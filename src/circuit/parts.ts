@@ -550,6 +550,10 @@ export const PARTS: Record<PartType, PartDef> = {
     box: [-3.3, -3.8, 9.3, 3.8],
     prefix: 'EOCR',
   },
+  // 자동점멸기 (광센서, 가로등 · 간판): 아래 리드선 L (전원) · N (공통) · LOAD (부하). 어두우면 L → LOAD 가 붙는다 (선 색은 제품마다 달라 기능 이름으로)
+  r_photo: { type: 'r_photo', cat: 'switch', pins: [pin(-2, 3, 'L'), pin(0, 3, 'N'), pin(2, 3, 'LOAD')], poles: [[0, 2]], operate: 'toggle', box: [-3, -3.6, 3, 3.6], prefix: 'PC' },
+  // 인체감지 센서 스위치 (천장형 · 센서등): 아래 L · N · LOAD. 사람이 지나가면 L → LOAD, 마지막 감지 뒤 유지 시간만큼
+  r_pir: { type: 'r_pir', cat: 'switch', pins: [pin(-2, 3, 'L'), pin(0, 3, 'N'), pin(2, 3, 'LOAD')], poles: [[0, 2]], operate: 'momentary', box: [-3.4, -3.2, 3.4, 3.6], prefix: 'PIR' },
   // 전력량계 (단상 2선식): 위 전원측 1S · 3S, 아래 부하측 1L · 3L (늘 통함). 뒤에 이어진 부하가 쓴 전력량을 센다
   r_kwh: { type: 'r_kwh', cat: 'output', pins: [pin(-1, -4, '1S'), pin(1, -4, '3S'), pin(-1, 4, '1L'), pin(1, 4, '3L')], poles: [[0, 2], [1, 3]], box: [-3.2, -5, 3.2, 5], prefix: 'WH' },
   // 볼륨 (가변 저항 1 kΩ, 인버터 속도 설정): 아래 1 · 2 (와이퍼) · 3. 손잡이를 시계 방향 (3 쪽) 으로 돌릴수록 2 의 전압이 오른다
@@ -736,7 +740,7 @@ export const PARTS: Record<PartType, PartDef> = {
 };
 
 /** 실물 배선도 기기 */
-export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot', 'r_eocr', 'r_kwh']);
+export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot', 'r_eocr', 'r_kwh', 'r_photo', 'r_pir']);
 
 /** 부스바: 막대 수, 길이 (칸) */
 export function busSize(p: Part): { bars: number; len: number } {
@@ -798,7 +802,14 @@ export function tswSched(p: Part): [number, number][] {
   return (p.sched ?? DEFAULT_SCHED).map(([a, b]) => [((a % DAY_MS) + DAY_MS) % DAY_MS, ((b % DAY_MS) + DAY_MS) % DAY_MS] as [number, number]);
 }
 
-/** 단자대 극수 */
+/** 자동점멸기 · 인체감지 센서의 어두운 시간 [시작, 끝] (하루 안의 ms): sched 의 첫 구간, 없으면 18:30 ~ 06:30 */
+export const DEFAULT_DARK: [number, number] = [18.5 * 3600000, 6.5 * 3600000];
+export function darkWindow(p: Pick<Part, 'sched'>): [number, number] {
+  const r = p.sched?.[0] ?? DEFAULT_DARK;
+  const norm = (x: number) => (Number.isFinite(x) ? ((x % DAY_MS) + DAY_MS) % DAY_MS : 0);
+  return [norm(r[0]), norm(r[1])];
+}
+
 /** 덕트 · DIN 레일의 크기 (칸): 덕트는 가로 × 세로, 레일은 길이 */
 export function stripSize(p: Part): [number, number] {
   return p.type === 'r_rail' ? [Math.max(2, p.w ?? 16), 1.4] : [Math.max(1, p.w ?? 16), Math.max(1, p.h ?? 2)];
@@ -832,6 +843,8 @@ export function opActionLabel(action: 'press' | 'on' | 'off' | 'left' | 'right' 
     const ins = rf > 0 ? `${tr('절연', 'insulation')} ${rf >= 1000 ? `${rf / 1000} kΩ` : `${rf} Ω`}` : tr('완전 지락', 'solid fault');
     return `${tr('누전', 'Earth fault')} (${ins})${op?.hold ? ` ${formatTime(op.hold, 's')}` : ''}`;
   }
+  if (part?.type === 'r_photo' && (action === 'on' || action === 'off')) return action === 'on' ? tr('손으로 가림 (어둡게)', 'Cover (dark)') : tr('가림 풂', 'Uncover');
+  if (part?.type === 'r_pir' && action === 'press') return tr('사람 지나감 (감지)', 'Motion (walk past)');
   if (part?.type === 'r_ss3') {
     const [l, m, r] = pos3Labels(part);
     return action === 'left' ? `← ${l}` : action === 'right' || action === 'on' ? `${r} →` : m;
@@ -1176,7 +1189,11 @@ export function partKindName(type: PartType): string {
     case 'r_eocr':
       return tr('EOCR (전자식 과전류 계전기)', 'EOCR (electronic overcurrent relay)');
     case 'r_kwh':
-      return tr('전력량계 (단상 2선식)', 'kWh meter (single-phase)'); 
+      return tr('전력량계 (단상 2선식)', 'kWh meter (single-phase)');
+    case 'r_photo':
+      return tr('자동점멸기 (광센서)', 'Twilight switch (photocell)');
+    case 'r_pir':
+      return tr('인체감지 센서 스위치', 'Motion sensor switch (PIR)'); 
     case 'r_smps':
       return tr('SMPS (DC 24V 전원)', 'SMPS (24 V DC supply)');
     case 'r_prox':
@@ -1373,6 +1390,8 @@ export function palette(): PaletteGroup[] {
         it('r_rtd2', tr('측온저항체 Pt100 더블 (3선식 × 2)', 'RTD Pt100 duplex (2 × 3-wire)')),
         it('r_thermo', tr('판넬 서모스탯 (히터 · NC)', 'Panel thermostat (heater, NC)'), { ncOut: true, sv: 10, hys: 5 }, 'rthermo-nc'),
         it('r_thermo', tr('판넬 서모스탯 (팬 · NO)', 'Panel thermostat (fan, NO)'), { sv: 35, hys: 5 }, 'rthermo-no'),
+        it('r_photo', tr('자동점멸기 (가로등 · 광센서)', 'Twilight switch (photocell)')),
+        it('r_pir', tr('인체감지 센서 (센서등)', 'Motion sensor (PIR)'), { preset: 30000, dark: true }),
       ],
     },
     {
@@ -1580,7 +1599,7 @@ export const POLE_SYSTEM: Record<string, 'dc' | 'ac' | 'pe' | 'hv'> = { '+24V': 
 
 /** 기호를 따라 움직이는 접점 (코일·타이머·THR·스위치) */
 export const FOLLOWER: ReadonlySet<PartType> = new Set(['no', 'nc', 'km3']);
-export const OPERATOR: ReadonlySet<PartType> = new Set(['pb_no', 'pb_nc', 'sw_no', 'sw_nc', 'estop', 'ls_no', 'ls_nc', 'mcb', 'mcb3', 'ol3', 'prox', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'r_pb', 'r_thr', 'r_ss', 'r_estop', 'r_sw', 'r_sw3', 'r_prox', 'r_ls', 'r_pbl', 'r_fsw', 'r_float', 'r_psw', 'r_ss3', 'r_prox2', 'r_vfd', 'r_mpcb', 'r_eocr']);
+export const OPERATOR: ReadonlySet<PartType> = new Set(['pb_no', 'pb_nc', 'sw_no', 'sw_nc', 'estop', 'ls_no', 'ls_nc', 'mcb', 'mcb3', 'ol3', 'prox', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'r_pb', 'r_thr', 'r_ss', 'r_estop', 'r_sw', 'r_sw3', 'r_prox', 'r_ls', 'r_pbl', 'r_fsw', 'r_float', 'r_psw', 'r_ss3', 'r_prox2', 'r_vfd', 'r_mpcb', 'r_eocr', 'r_photo', 'r_pir']);
 export const VALVES: ReadonlySet<PartType> = new Set(['v32', 'v52', 'v52d', 'v53']);
 export const CONTACT_A: ReadonlySet<PartType> = new Set(['no', 'pb_no', 'sw_no', 'ls_no']);
 export const CONTACT_B: ReadonlySet<PartType> = new Set(['nc', 'pb_nc', 'sw_nc', 'ls_nc', 'estop']);
