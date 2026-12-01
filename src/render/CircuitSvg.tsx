@@ -5,7 +5,7 @@ import { airDriven, CircuitModel, normTag, tagKey, type CircuitSim, type TagKind
 import { AirSupplyGlyph, FlowCtrlGlyph, FrlGlyph, ProxGlyph, SmpsGlyph, TUBE, TUBE_P, ValveGlyph } from './PneuSymbols';
 import { contactNumbers, parseTerm } from '../circuit/contacts';
 import { planGroups } from '../circuit/plan';
-import { DiodeGlyph, FlrGlyph, TankGlyph, MpcbGlyph, TowerGlyph, Motor2sGlyph, Motor1Glyph, DcMotorGlyph, SoftGlyph, PotGlyph, EocrGlyph, KwhGlyph, PhotoGlyph, PirGlyph, ImpGlyph, SkGlyph, VfdGlyph, BusGlyph, CounterGlyph, HmiGlyph, RPlcGlyph, Rtd2Glyph, RtdGlyph, Tc8Glyph, Tk4Glyph, TcGlyph, ThermoGlyph, Prox2Glyph, Ss3Glyph, SsrGlyph, KepcoGlyph, VcbGlyph, TrGlyph, MyRelayGlyph, FuseGlyph, RSmpsGlyph, RProxGlyph, LsGlyph, FswGlyph, FloatGlyph, PswGlyph, PblGlyph, BuzzerGlyph, SolGlyph, FanGlyph, NbarGlyph, MeterGlyph, DuctGlyph, RailGlyph, OutletGlyph, Motor6Glyph, EstopGlyph, LightGlyph, LoadGlyph, PanelGlyph, PanelTitle, panelTitleWidth, Sw3Glyph, SwGlyph, TswGlyph, McbGlyph, McGlyph, PbGlyph, Relay8Glyph, RLampGlyph, RMotorGlyph, SsGlyph, TbGlyph, TermGlyph, Timer8Glyph, ThrGlyph, WIRE_HEX } from './RealSymbols';
+import { DiodeGlyph, FlrGlyph, TankGlyph, MpcbGlyph, TowerGlyph, Motor2sGlyph, Motor1Glyph, DcMotorGlyph, SoftGlyph, PotGlyph, EocrGlyph, KwhGlyph, PhotoGlyph, PirGlyph, CtrGlyph, ImpGlyph, SkGlyph, VfdGlyph, BusGlyph, CounterGlyph, HmiGlyph, RPlcGlyph, Rtd2Glyph, RtdGlyph, Tc8Glyph, Tk4Glyph, TcGlyph, ThermoGlyph, Prox2Glyph, Ss3Glyph, SsrGlyph, KepcoGlyph, VcbGlyph, TrGlyph, MyRelayGlyph, FuseGlyph, RSmpsGlyph, RProxGlyph, LsGlyph, FswGlyph, FloatGlyph, PswGlyph, PblGlyph, BuzzerGlyph, SolGlyph, FanGlyph, NbarGlyph, MeterGlyph, DuctGlyph, RailGlyph, OutletGlyph, Motor6Glyph, EstopGlyph, LightGlyph, LoadGlyph, PanelGlyph, PanelTitle, panelTitleWidth, Sw3Glyph, SwGlyph, TswGlyph, McbGlyph, McGlyph, PbGlyph, Relay8Glyph, RLampGlyph, RMotorGlyph, SsGlyph, TbGlyph, TermGlyph, Timer8Glyph, ThrGlyph, WIRE_HEX } from './RealSymbols';
 import { wireNoLabels, wiringList } from '../circuit/wiring';
 import type { PowerState } from '../circuit/power';
 import { FONT } from './layout';
@@ -29,7 +29,7 @@ export const CIRCUIT_LIGHT: CircuitColors = { bg: '#ffffff', grid: '#cfd6df', in
 export const CIRCUIT_DARK: CircuitColors = { bg: '#101822', grid: '#2a3a50', ink: '#dbe3ee', muted: '#8a9ab0', accent: '#5b9bff', select: '#fbbf24', danger: '#f87171', fillOn: '#1e3a8a' };
 
 /** 전원 극별 선 색 (L1/+24V 빨강, L2 주황, L3 보라, N/0V 파랑) */
-export const POLE_COLOR: Record<string, string> = { L1: '#dc2626', '+24V': '#dc2626', L2: '#d97706', L3: '#7c3aed', N: '#2563eb', '0V': '#2563eb', short: '#ef4444' };
+export const POLE_COLOR: Record<string, string> = { L1: '#dc2626', '+24V': '#dc2626', L2: '#d97706', L3: '#7c3aed', N: '#2563eb', '0V': '#2563eb', X1: '#c026d3', X2: '#0d9488', short: '#ef4444' };
 
 /** 그릴 때 필요한 부품 상태 (시뮬레이션 중이 아니면 평상시 상태) */
 export interface PartState {
@@ -405,6 +405,8 @@ export function PartGlyph({ part: p, st, c, sensors }: { part: Part; st: PartSta
       return <KwhGlyph p={p} st={st} c={c} />;
     case 'r_photo':
       return <PhotoGlyph p={p} st={st} c={c} />;
+    case 'r_ctr':
+      return <CtrGlyph p={p} st={st} c={c} />;
     case 'r_pir':
       return <PirGlyph p={p} st={st} c={c} />;
     case 'fuse3':

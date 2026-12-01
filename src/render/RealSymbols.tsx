@@ -1,5 +1,5 @@
 import type { Part, WireColor } from '../circuit/types';
-import { BUS_PHASES, busSize, counterPreset, darkWindow, hmiCells, LAMP_HEX, plcAddresses, solAc, MY_COLS, OCTAL_ROWS, octalLayout, panelSize, pos3Labels, schedOn, stripSize, tbSize, pidSetting, skValues, tankSetting, tempSetting, vfdSetting, timerText, tswSched } from '../circuit/parts';
+import { BUS_PHASES, busSize, counterPreset, ctrSetting, darkWindow, hmiCells, LAMP_HEX, plcAddresses, solAc, MY_COLS, OCTAL_ROWS, octalLayout, panelSize, pos3Labels, schedOn, stripSize, tbSize, pidSetting, skValues, tankSetting, tempSetting, vfdSetting, timerText, tswSched } from '../circuit/parts';
 import { loadRating } from '../circuit/power';
 import { formatClock, formatTime } from '../model/format';
 import { POLE_WIRE } from '../circuit/wires';
@@ -1537,6 +1537,40 @@ export function KwhGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
       ))}
       <Label x={68} y={-80} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
       <SideNotes x={68} lines={[p.name]} c={c} />
+    </g>
+  );
+}
+
+/** 제어용 변압기 (단상 복권): 위 1차 H1 · H2, 아래 2차 X1 · X2 · PE, 철심과 두 권선 */
+export function CtrGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const s = ctrSetting(p);
+  const on = !!st.powered;
+  const coil = (y: number, n: number) => Array.from({ length: n }, (_, i) => `M${-26 + i * 13},${y} a6.5,7 0 0 1 13,0`).join(' ');
+  return (
+    <g>
+      <rect x={-56} y={-92} width={144} height={184} rx={6} fill="#e5e7eb" stroke="#9ca3af" />
+      <rect x={-50} y={-70} width={100} height={140} rx={4} fill="#475569" stroke="#334155" />
+      <rect x={-38} y={-58} width={76} height={116} fill="#e5e7eb" stroke="#334155" />
+      <path d={coil(-18, 4)} stroke="#b45309" strokeWidth={3.2} fill="none" />
+      <path d={coil(24, 4)} stroke={on ? '#dc2626' : '#b45309'} strokeWidth={3.2} fill="none" />
+      <path d="M-30,2H30" stroke="#334155" strokeWidth={2} strokeDasharray="4 3" />
+      <Label x={0} y={-30} text={`${s.v1}V`} size={9} weight={800} fill="#334155" />
+      <Label x={0} y={46} text={`${s.v2}V`} size={9} weight={800} fill={on ? '#dc2626' : '#334155'} />
+      {[
+        [-20, -80, 'H1'],
+        [20, -80, 'H2'],
+        [-20, 80, 'X1'],
+        [20, 80, 'X2'],
+        [60, 80, 'PE'],
+      ].map(([x, y, t]) => (
+        <g key={t as string}>
+          <Screw x={x as number} y={y as number} ring={t === 'PE' ? 'green' : 'orange'} />
+          <Label x={(x as number) + 10} y={(y as number) + (y as number < 0 ? 4 : -8)} text={t as string} anchor="start" size={7} weight={800} fill="#475569" />
+        </g>
+      ))}
+      <circle cx={72} cy={-76} r={5} fill={on ? '#22c55e' : '#cbd5e1'} />
+      <Label x={94} y={-78} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={94} lines={[p.name, `${s.v1}/${s.v2}V ${s.va}VA`, tr('2차 절연 (X1 · X2)', 'isolated secondary')]} c={c} />
     </g>
   );
 }

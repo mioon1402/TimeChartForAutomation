@@ -3,7 +3,7 @@ import { BUS_PHASES, circuitWires, loadRating, panelSize, partKindName, partPins
 
 export { loadRating };
 import { CircuitModel, runScenario, type CircuitSim, type Conductor } from './engine';
-import { nominalVolt, supplyProblems, systemLabel, systemVolts, type SystemVolts } from './supply';
+import { ctrPhasors, nominalVolt, supplyProblems, systemLabel, systemVolts, type SystemVolts } from './supply';
 import { tr } from '../i18n';
 
 export { nominalVolt };
@@ -343,6 +343,8 @@ export class PowerModel {
   private readonly smps: { part: Part; p: number; m: number }[] = [];
   /** 3상 변압기: 1차 · 2차 단자 점 */
   readonly trs: { part: Part; h: number[]; x: number[]; x0: number }[] = [];
+  /** 제어용 변압기: 1차 H1 · H2, 2차 X1 · X2 단자 점 */
+  readonly ctrs: { part: Part; h: [number, number]; x: [number, number] }[] = [];
   /** 한전 수전점 (처음 것) */
   readonly utility: Part | null;
   /** 특고압 쪽 전선 (저압 허용전류 표로 검토하지 않는다) */
@@ -376,7 +378,7 @@ export class PowerModel {
     // 특고압 (한전 수전점 쪽) 세 상: 저압과 섞이면 단락
     const hv = ((this.utility?.kv ?? 22.9) * 1000) / Math.sqrt(3);
     const s3 = Math.sqrt(3) / 2;
-    this.phasor = { ...this.sys.phasor, H1: [hv, 0], H2: [-hv / 2, -hv * s3], H3: [-hv / 2, hv * s3] };
+    this.phasor = { ...this.sys.phasor, ...ctrPhasors(circuit), H1: [hv, 0], H2: [-hv / 2, -hv * s3], H3: [-hv / 2, hv * s3] };
 
     const node = (p: Pt): number => {
       const k = key(p);
@@ -529,6 +531,7 @@ export class PowerModel {
       else if (p.type === 'r_kepco') ['H1', 'H2', 'H3'].forEach((id, i) => this.srcs.push({ node: pin(i), pole: id }));
       else if (p.type === 'smps' || p.type === 'r_smps') this.smps.push({ part: p, p: pin(2), m: pin(3) });
       else if (p.type === 'r_tr3') this.trs.push({ part: p, h: [pin(0), pin(1), pin(2)], x: [pin(3), pin(4), pin(5)], x0: pin(6) });
+      else if (p.type === 'r_ctr') this.ctrs.push({ part: p, h: [pin(0), pin(1)], x: [pin(2), pin(3)] });
     }
     const hasAc = this.srcs.some((s) => s.pole !== '+24V' && s.pole !== '0V' && s.pole[0] !== 'H') || this.trs.length > 0;
     const reach = this.staticPoles();
@@ -554,7 +557,7 @@ export class PowerModel {
           for (const b of B) {
             if (a === b || !this.phasor[a] || !this.phasor[b]) continue;
             const v = cabs(csub(this.phasor[a], this.phasor[b]));
-            if (a === 'N' || b === 'N' || a === '0V' || b === '0V') toNeutral = Math.max(toNeutral, v);
+            if (a === 'N' || b === 'N' || a === '0V' || b === '0V' || a === 'X2' || b === 'X2') toNeutral = Math.max(toNeutral, v);
             else between = Math.max(between, v);
           }
         }
@@ -594,6 +597,8 @@ export class PowerModel {
         poles.set(find(s.outM), (poles.get(find(s.outM)) ?? new Set()).add('0V'));
       }
     }
+    // 제어용 변압기 2차 (X1 · X2)
+    for (const t of this.model.ctrList) t.x.forEach((net, k) => poles.set(find(net), (poles.get(find(net)) ?? new Set()).add(k ? 'X2' : 'X1')));
     // 변압기 2차는 저압 전원 (L1 L2 L3, X0 = N)
     for (const t of this.model.trList)
       [...t.x, t.x0].forEach((net, k) => {
@@ -632,7 +637,8 @@ export class PowerModel {
       this.viaCable.push(-1);
     }
     // N · PE · 0V 쪽에서 거슬러 오는 길은 차단기 판정에 쓰지 않도록 상 (L · +24V) 에서 먼저 퍼진다
-    const order = [...this.srcs, ...this.trs.flatMap((t) => this.trSources(t))].sort((a, b) => Number(a.pole === 'N' || a.pole === 'PE' || a.pole === '0V') - Number(b.pole === 'N' || b.pole === 'PE' || b.pole === '0V'));
+    const neutralSide = (s: Src) => Number(s.pole === 'N' || s.pole === 'PE' || s.pole === '0V' || s.pole === 'X2');
+    const order = [...this.srcs, ...this.trs.flatMap((t) => this.trSources(t)), ...this.ctrs.flatMap((t): Src[] => [{ node: t.x[0], pole: 'X1' }, { node: t.x[1], pole: 'X2' }])].sort((a, b) => neutralSide(a) - neutralSide(b));
     const queue: number[] = [];
     for (const s of order) {
       if (this.depth[s.node] !== Infinity) continue;
@@ -738,8 +744,11 @@ export class PowerModel {
     return [end(ends[0]), end(ends[ends.length - 1])];
   }
 
-  /** 그 순간의 상태에서 전류 · 전압을 푼다 */
-  solve(sim: CircuitSim): PowerState {
+  /**
+   * 그 순간의 상태에서 전류 · 전압을 푼다.
+   * 제어용 변압기는 먼저 2차만 풀어 2차가 쓰는 전력을 구한 뒤, 그 전력을 1차 H1-H2 사이의 부하 (ctrY = 어드미턴스) 로 넣어 다시 푼다
+   */
+  solve(sim: CircuitSim, ctrY?: Map<string, C>): PowerState {
     const n = this.pts.length;
     const out: PowerState = { shorted: false, wireI: new Map(), partI: new Map(), loads: new Map(), supply: new Map(), voltAt: () => null, trI: new Map(), voltBetween: () => null };
     // 1) 임피던스 0 으로 이어진 점 묶기
@@ -768,6 +777,8 @@ export class PowerModel {
     // 2) 전압이 정해진 묶음 (전원). 한 묶음에 서로 다른 전압이 닿으면 단락
     const srcs = [...this.srcs];
     for (const s of this.smps) if (sim.powered.get(s.part.id)) srcs.push({ node: s.p, pole: '+24V' }, { node: s.m, pole: '0V' });
+    const ctrOn = this.ctrs.filter((t) => sim.powered.get(t.part.id));
+    for (const t of ctrOn) srcs.push({ node: t.x[0], pole: 'X1' }, { node: t.x[1], pole: 'X2' });
     // 1차에 특고압이 들어온 변압기의 2차는 저압 전원 (전압강하는 변압기 2차 단자부터 본다)
     const trOn = this.trs.filter((t) => sim.powered.get(t.part.id));
     for (const t of trOn) srcs.push(...this.trSources(t));
@@ -819,6 +830,13 @@ export class PowerModel {
         loadEl.push(roots.map((r) => els.push({ a: r, b: s, y: l.y }) - 1));
       } else if (roots[0] !== roots[1]) loadEl.push([els.push({ a: roots[0], b: roots[1], y: l.y }) - 1]);
       else loadEl.push([]);
+    }
+    // 제어용 변압기 1차: 2차가 쓰는 만큼의 부하
+    const ctrEl: { t: { part: Part; h: [number, number]; x: [number, number] }; e: number }[] = [];
+    for (const t of ctrOn) {
+      const y = ctrY?.get(t.part.id);
+      const [a, b] = [find(t.h[0]), find(t.h[1])];
+      if (y && a !== b) ctrEl.push({ t, e: els.push({ a, b, y }) - 1 });
     }
     for (const e of els) {
       idx(e.a);
@@ -883,6 +901,11 @@ export class PowerModel {
       const v = l.three ? (cabs(csub(tv[0], tv[1])) + cabs(csub(tv[1], tv[2])) + cabs(csub(tv[2], tv[0]))) / 3 : cabs(csub(tv[0], tv[1]));
       out.loads.set(l.part.id, { v, i: iMax, p });
     });
+    for (const { t, e } of ctrEl) {
+      const cur = cmul(csub(V(els[e].a), V(els[e].b)), els[e].y);
+      demand[t.h[0]] = cadd(demand[t.h[0]], cur);
+      demand[t.h[1]] = csub(demand[t.h[1]], cur);
+    }
     // 5) 임피던스 0 인 선 · 접점의 전류: 전원에서 퍼지는 나무를 따라 아래쪽 전류의 합
     const adj: { to: number; e: number }[][] = Array.from({ length: n }, () => []);
     ideal.forEach((e, i) => {
@@ -928,6 +951,18 @@ export class PowerModel {
       return { sub, flow };
     };
     let { sub, flow } = accumulate(demand);
+    // 제어용 변압기: 2차 X1 에서 나가는 전류로 2차 전력 S = V2 × I2* → 1차 부하 어드미턴스 y = S* / |V1|² 로 다시 푼다
+    if (!ctrY && ctrOn.length) {
+      const ys = new Map<string, C>();
+      for (const t of ctrOn) {
+        if (!rootPole.has(t.x[0])) continue;
+        const i2 = sub[t.x[0]];
+        const s2 = cmul(csub(V(find(t.x[0])), V(find(t.x[1]))), [i2[0], -i2[1]]);
+        const v1 = cabs(csub(V(find(t.h[0])), V(find(t.h[1]))));
+        if (cabs(s2) > 1e-9 && v1 > 1) ys.set(t.part.id, [s2[0] / (v1 * v1), -s2[1] / (v1 * v1)]);
+      }
+      if (ys.size) return this.solve(sim, ys);
+    }
     // 변압기: 2차로 나가는 전류 (상마다 복소수) → 1차 (특고압) 로 들어가는 전류 = 2차 × 전압비 (Δ-Y 의 30° 는 무시)
     if (trOn.length) {
       const dem2 = demand.map((d) => [d[0], d[1]] as C);
@@ -968,6 +1003,7 @@ export class PowerModel {
     for (const p of this.poles) s += sim.conductorClosed(p.c) ? '1' : '0';
     for (const p of this.smps) s += sim.powered.get(p.part.id) ? 'P' : 'p';
     for (const t of this.trs) s += sim.powered.get(t.part.id) ? 'T' : 't';
+    for (const t of this.ctrs) s += sim.powered.get(t.part.id) ? 'C' : 'c';
     return s;
   }
 }

@@ -550,6 +550,8 @@ export const PARTS: Record<PartType, PartDef> = {
     box: [-3.3, -3.8, 9.3, 3.8],
     prefix: 'EOCR',
   },
+  // 제어용 변압기 (단상 복권): 위 1차 H1 · H2, 아래 2차 X1 · X2 와 외함 PE. 2차는 1차와 절연된 계통 (극 X1 · X2)
+  r_ctr: { type: 'r_ctr', cat: 'power', pins: [pin(-1, -4, 'H1'), pin(1, -4, 'H2'), pin(-1, 4, 'X1'), pin(1, 4, 'X2'), pin(3, 4, 'PE')], box: [-3, -5, 4.4, 5], prefix: 'TR' },
   // 자동점멸기 (광센서, 가로등 · 간판): 아래 리드선 L (전원) · N (공통) · LOAD (부하). 어두우면 L → LOAD 가 붙는다 (선 색은 제품마다 달라 기능 이름으로)
   r_photo: { type: 'r_photo', cat: 'switch', pins: [pin(-2, 3, 'L'), pin(0, 3, 'N'), pin(2, 3, 'LOAD')], poles: [[0, 2]], operate: 'toggle', box: [-3, -3.6, 3, 3.6], prefix: 'PC' },
   // 인체감지 센서 스위치 (천장형 · 센서등): 아래 L · N · LOAD. 사람이 지나가면 L → LOAD, 마지막 감지 뒤 유지 시간만큼
@@ -740,7 +742,7 @@ export const PARTS: Record<PartType, PartDef> = {
 };
 
 /** 실물 배선도 기기 */
-export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot', 'r_eocr', 'r_kwh', 'r_photo', 'r_pir']);
+export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot', 'r_eocr', 'r_kwh', 'r_photo', 'r_pir', 'r_ctr']);
 
 /** 부스바: 막대 수, 길이 (칸) */
 export function busSize(p: Part): { bars: number; len: number } {
@@ -1192,6 +1194,8 @@ export function partKindName(type: PartType): string {
       return tr('전력량계 (단상 2선식)', 'kWh meter (single-phase)');
     case 'r_photo':
       return tr('자동점멸기 (광센서)', 'Twilight switch (photocell)');
+    case 'r_ctr':
+      return tr('제어용 변압기 (단상 복권)', 'Control transformer (1-phase, isolating)');
     case 'r_pir':
       return tr('인체감지 센서 스위치', 'Motion sensor switch (PIR)'); 
     case 'r_smps':
@@ -1416,7 +1420,7 @@ export function palette(): PaletteGroup[] {
     {
       title: tr('전원 · 계측기', 'Power supply & meters'),
       mode: 'real',
-      items: [it('r_smps', tr('SMPS (DC 24V)', 'SMPS (24 V DC)')), it('r_vm', tr('전압계', 'Voltmeter')), it('r_am', tr('전류계', 'Ammeter')), it('r_kwh', tr('전력량계 (단상)', 'kWh meter (1-phase)'))],
+      items: [it('r_smps', tr('SMPS (DC 24V)', 'SMPS (24 V DC)')), it('r_vm', tr('전압계', 'Voltmeter')), it('r_am', tr('전류계', 'Ammeter')), it('r_kwh', tr('전력량계 (단상)', 'kWh meter (1-phase)')), it('r_ctr', tr('제어용 변압기 380/220V', 'Control transformer 380/220 V'), { v1: 380, v2: 220, kva: 0.5 })],
     },
     {
       title: tr('배선 자재', 'Wiring accessories'),
@@ -1595,7 +1599,16 @@ export function partBox(p: Part): [number, number, number, number] {
 
 export const POLE_IDENTITY: Record<Pole, string> = { '+24V': '+24V', '0V': '0V', L: 'L1', N: 'N', L1: 'L1', L2: 'L2', L3: 'L3', PE: 'PE' };
 /** PE(보호 접지)는 혼자인 계통이라 부하를 움직이지 않고, L 과 닿으면 단락(지락)으로 잡힌다 */
-export const POLE_SYSTEM: Record<string, 'dc' | 'ac' | 'pe' | 'hv'> = { '+24V': 'dc', '0V': 'dc', L1: 'ac', L2: 'ac', L3: 'ac', N: 'ac', PE: 'pe', H1: 'hv', H2: 'hv', H3: 'hv' };
+export const POLE_SYSTEM: Record<string, 'dc' | 'ac' | 'pe' | 'hv' | 'ctl'> = { '+24V': 'dc', '0V': 'dc', L1: 'ac', L2: 'ac', L3: 'ac', N: 'ac', PE: 'pe', H1: 'hv', H2: 'hv', H3: 'hv', X1: 'ctl', X2: 'ctl' };
+/** 교류인 극 (주 계통 · 제어용 변압기 2차) */
+export const isAcPole = (id: string | null | undefined): boolean => !!id && (POLE_SYSTEM[id] === 'ac' || POLE_SYSTEM[id] === 'ctl');
+
+/** 제어용 변압기 설정: 1차 · 2차 정격 전압 (V), 용량 (VA) */
+export function ctrSetting(p: Pick<Part, 'v1' | 'v2' | 'kva'>): { v1: number; v2: number; va: number } {
+  const v = (x: number | undefined, d: number) => (typeof x === 'number' && Number.isFinite(x) && x >= 6 && x <= 1000 ? x : d);
+  const kva = typeof p.kva === 'number' && Number.isFinite(p.kva) && p.kva > 0 && p.kva <= 100 ? p.kva : 0.5;
+  return { v1: v(p.v1, 380), v2: v(p.v2, 220), va: kva * 1000 };
+}
 
 /** 기호를 따라 움직이는 접점 (코일·타이머·THR·스위치) */
 export const FOLLOWER: ReadonlySet<PartType> = new Set(['no', 'nc', 'km3']);

@@ -1,5 +1,12 @@
 import type { Circuit, PowerSystem } from './types';
 import { tr } from '../i18n';
+import { ctrSetting } from './parts';
+
+/** 제어용 변압기 2차 극의 전압 (X1 = 2차 정격, X2 = 0). 2차 전압이 서로 다른 변압기가 여럿이면 처음 것 (검사가 알림) */
+export function ctrPhasors(c: Pick<Circuit, 'parts'>): Record<string, [number, number]> {
+  const t = c.parts.find((p) => p.type === 'r_ctr');
+  return t ? { X1: [ctrSetting(t).v2, 0], X2: [0, 0] } : {};
+}
 
 /**
  * 전원 계통 (그림 하나에 하나): 어느 극이 있고 극마다 전압 · 위상이 어떤가.
