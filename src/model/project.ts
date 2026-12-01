@@ -13,6 +13,7 @@ import type {
 import { normalize, pulsesToPoints, uid } from './wave';
 import { sanitizeSequence } from './sequence';
 import { sanitizeCircuit } from '../circuit/sanitize';
+import { sanitizePlc } from '../plc/sanitize';
 import { todayString } from './format';
 
 export const ROLE_COLORS: Record<SignalRole, string> = {
@@ -140,37 +141,121 @@ function sanitizePoints(raw: unknown, kind: SignalKind): WavePoint[] {
   return normalize(pts, kind, kind === 'bus' ? '0' : 0);
 }
 
-/** 불러온 JSON 을 검증하고 누락된 필드를 채운다 */
+type Obj = Record<string, unknown>;
+const isObj = (x: unknown): x is Obj => !!x && typeof x === 'object' && !Array.isArray(x);
+const objs = (x: unknown): Obj[] => (Array.isArray(x) ? x.filter(isObj) : []);
+const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const ROLES: readonly SignalRole[] = ['input', 'output', 'internal', 'actuator', 'sensor', 'timer', 'counter', 'data', 'other'];
+const TIME_UNITS = ['ms', 's', 'min', 'h', 'auto'];
+
+/**
+ * 기본값과 같은 종류의 값만 받는다: 기본값에 있는 칸은 종류가 틀리면 기본값, `opt` 에 적은 칸 (없어도 되는 칸) 은 종류가 틀리면 버린다.
+ * 그 밖의 칸은 예전처럼 그대로 둔다
+ */
+function sameKind<T extends object>(base: T, raw: unknown, opt: Record<string, 'string' | 'number' | 'boolean' | 'strings'> = {}): T {
+  const out: Obj = { ...(base as Obj) };
+  if (!isObj(raw)) return out as T;
+  for (const [k, v] of Object.entries(raw)) {
+    const want = k in base ? typeof (base as Obj)[k] : opt[k];
+    if (!want) {
+      out[k] = v;
+      continue;
+    }
+    const ok = want === 'strings' ? Array.isArray(v) && v.every((x) => typeof x === 'string') : typeof v === want && (want !== 'number' || Number.isFinite(v));
+    if (ok) out[k] = v;
+    else if (!(k in base)) delete out[k];
+  }
+  return out as T;
+}
+
+const SIGNAL_OPT = { onLabel: 'string', offLabel: 'string', unit: 'string', group: 'string', defaultRamp: 'number', heightScale: 'number', analogMin: 'number', analogMax: 'number', clockPeriod: 'number', clockDuty: 'number', clockPhase: 'number', hidden: 'boolean' } as const;
+
+function sanitizeSignal(s: Obj): Signal {
+  const kind = (['bit', 'bus', 'analog', 'clock'].includes(s.kind as string) ? s.kind : 'bit') as SignalKind;
+  const sig = sameKind(createSignal({ kind }), s, SIGNAL_OPT);
+  sig.kind = kind;
+  sig.id = typeof s.id === 'string' && s.id ? s.id : uid('sig');
+  if (!ROLES.includes(sig.role)) sig.role = 'other';
+  sig.points = sanitizePoints(s.points, kind);
+  if (sig.heightScale !== undefined) sig.heightScale = Math.min(8, Math.max(0.25, sig.heightScale));
+  if (sig.clockPeriod !== undefined && sig.clockPeriod <= 0) delete sig.clockPeriod;
+  if (sig.analogMin !== undefined && sig.analogMax !== undefined && sig.analogMax <= sig.analogMin) sig.analogMax = sig.analogMin + 1;
+  return sig;
+}
+
+function sanitizeAnnotation(a: Obj): Annotation | null {
+  const id = typeof a.id === 'string' && a.id ? a.id : uid('ann');
+  const sigId = (x: unknown) => (typeof x === 'string' ? x : null);
+  const str = (x: unknown) => (typeof x === 'string' ? x : '');
+  const edge = (x: unknown) => (isObj(x) && typeof x.signalId === 'string' && finite(x.t) ? { signalId: x.signalId, t: x.t } : null);
+  switch (a.type) {
+    case 'arrow': {
+      const from = edge(a.from);
+      const to = edge(a.to);
+      return from && to ? { id, type: 'arrow', from, to, label: str(a.label), ...(a.dashed === true ? { dashed: true } : {}) } : null;
+    }
+    case 'dimension':
+      return finite(a.t1) && finite(a.t2) ? { id, type: 'dimension', signalId: sigId(a.signalId), t1: a.t1, t2: a.t2, label: str(a.label), ...(a.auto === true ? { auto: true } : {}) } : null;
+    case 'note':
+      return finite(a.t) ? { id, type: 'note', signalId: sigId(a.signalId), t: a.t, text: str(a.text) } : null;
+    case 'marker':
+      return finite(a.t) ? { id, type: 'marker', t: a.t, label: str(a.label), ...(typeof a.color === 'string' ? { color: a.color } : {}) } : null;
+  }
+  return null;
+}
+
+function sanitizeRule(r: Obj): TimingRule | null {
+  const id = typeof r.id === 'string' && r.id ? r.id : uid('rule');
+  const str = (x: unknown) => (typeof x === 'string' ? x : '');
+  const name = str(r.name);
+  const lim = { ...(finite(r.min) ? { min: r.min } : {}), ...(finite(r.max) ? { max: r.max } : {}) };
+  const edgeK = (x: unknown) => (x === 'fall' ? 'fall' : 'rise') as 'rise' | 'fall';
+  switch (r.type) {
+    case 'delay':
+      return { id, type: 'delay', name, fromSignal: str(r.fromSignal), fromEdge: edgeK(r.fromEdge), toSignal: str(r.toSignal), toEdge: edgeK(r.toEdge), ...lim };
+    case 'exclusive':
+      return { id, type: 'exclusive', name, a: str(r.a), b: str(r.b) };
+    case 'pulse':
+      return { id, type: 'pulse', name, signal: str(r.signal), level: Number(r.level) ? 1 : 0, ...lim };
+    case 'cycle':
+      return finite(r.max) ? { id, type: 'cycle', name, max: r.max } : null;
+  }
+  return null;
+}
+
+/** 불러온 JSON 을 검증하고 누락된 필드를 채운다 (종류가 틀린 값 · 빈 항목은 기본값으로 바꾸거나 버린다) */
 export function migrateProject(raw: unknown): Project {
   if (!raw || typeof raw !== 'object') throw new Error('프로젝트 파일 형식이 아닙니다.');
   const o = raw as Record<string, unknown>;
   if (o.format !== 'timechart-studio') throw new Error('TimeChart Studio 프로젝트 파일이 아닙니다.');
   const base = createProject();
-  const settings = { ...base.settings, ...((o.settings as object) ?? {}) } as ProjectSettings;
-  const meta = { ...base.meta, ...((o.meta as object) ?? {}) } as ProjectMeta;
-  const signals: Signal[] = Array.isArray(o.signals)
-    ? (o.signals as Record<string, unknown>[]).map((s) => {
-        const kind = (['bit', 'bus', 'analog', 'clock'].includes(s.kind as string) ? s.kind : 'bit') as SignalKind;
-        const sig = createSignal({ ...(s as Partial<Signal>), kind });
-        sig.id = typeof s.id === 'string' && s.id ? s.id : uid('sig');
-        sig.points = sanitizePoints(s.points, kind);
-        return sig;
-      })
-    : [];
-  const steps: Step[] = Array.isArray(o.steps)
-    ? (o.steps as Partial<Step>[]).map((s) => createStep({ ...s, id: s.id || uid('stp') }))
-    : [];
+  const settings = sameKind(base.settings, o.settings);
+  if (!TIME_UNITS.includes(settings.timeUnit)) settings.timeUnit = base.settings.timeUnit;
+  if (settings.duration <= 0) settings.duration = base.settings.duration;
+  if (settings.grid <= 0) settings.grid = base.settings.grid;
+  settings.rowHeight = Math.min(200, Math.max(12, settings.rowHeight));
+  const meta = sameKind(base.meta, o.meta, { logo: 'string', signLabels: 'strings' });
+  const signals: Signal[] = objs(o.signals).map(sanitizeSignal);
+  const steps: Step[] = objs(o.steps).map((s) => {
+    const st = sameKind(createStep(), s, { color: 'string' });
+    st.id = typeof s.id === 'string' && s.id ? s.id : uid('stp');
+    return st;
+  });
   return {
     ...base,
     id: typeof o.id === 'string' ? o.id : base.id,
     meta,
     settings,
-    revisions: Array.isArray(o.revisions) ? (o.revisions as Project['revisions']) : [],
+    revisions: objs(o.revisions).map((r) => sameKind({ rev: '', date: '', description: '', author: '' }, r)),
     signals,
     steps,
-    annotations: Array.isArray(o.annotations) ? (o.annotations as Annotation[]) : [],
-    rules: Array.isArray(o.rules) ? (o.rules as TimingRule[]) : [],
-    plc: o.plc as Project['plc'],
+    annotations: objs(o.annotations)
+      .map(sanitizeAnnotation)
+      .filter((a): a is Annotation => !!a),
+    rules: objs(o.rules)
+      .map(sanitizeRule)
+      .filter((r): r is TimingRule => !!r),
+    plc: sanitizePlc(o.plc),
     sequence: sanitizeSequence(o.sequence),
     circuit: sanitizeCircuit(o.circuit),
     sheet: typeof o.sheet === 'string' && o.sheet ? o.sheet : undefined,

@@ -210,6 +210,35 @@ export function partGuide(type: PartType): PartGuide | null {
         AUTO() + ' ' + tr('극성에 따라 정회전 · 역회전이 그림과 타임차트에 나옵니다.', 'Forward / reverse by polarity shows on the drawing and the chart.'),
         'dc-motor-rev',
       );
+    case 'r_eocr':
+      return g(
+        tr('전자식 과전류 계전기 (EOCR) 입니다. 전동기 선을 관통 구멍에 지나게 해서 전류를 재고, 과전류 · 결상 · 구속이면 트립합니다. 열동 계전기 (THR) 와 달리 조작 전원 (A1 · A2) 이 있어야 동작하고, 출력은 95-96 (b) · 97-98 (a) 가 따로입니다.', 'An electronic overcurrent relay (EOCR): the motor leads pass through its holes; it trips on overcurrent, phase loss or a locked rotor. Unlike a thermal overload it needs control power (A1, A2), and its outputs 95-96 (NC) and 97-98 (NO) are separate.'),
+        [
+          ['L1 · L2 · L3 → T1 · T2 · T3', tr('관통 구멍 (전동기 선이 지나감, 접촉기 아래 · 전동기 위)', 'through holes (motor leads pass through, below the contactor)')],
+          ['A1 · A2', tr('조작 전원 (AC/DC 24-240V)', 'control power (AC/DC 24–240 V)')],
+          ['95-96', tr('R 모드: 평소 닫힘 · 트립하면 열림. N 모드: 전원이 들어오면 열림 · 트립 · 정전이면 닫힘', 'R mode: closed normally, opens on trip. N mode: opens once powered, closes on trip or power loss')],
+          ['97-98', tr('R 모드: 트립하면 닫힘 (경보등). N 모드: 전원이 들어오면 닫힘 · 트립 · 정전이면 열림 (조작 회로에 직렬)', 'R mode: closes on trip (alarm lamp). N mode: closes once powered, opens on trip or power loss (in series with the coil)')],
+        ],
+        [
+          tr('주회로: 차단기 → 전자접촉기 → EOCR 관통 → 전동기 (THR 자리에)', 'Main circuit: breaker → contactor → through the EOCR → motor (where a THR would be)'),
+          tr('조작 전원 → A1, A2 → N (먼저 이어야 N 모드에서 기동이 됩니다)', 'Control supply → A1, A2 → N (in N mode nothing starts without it)'),
+          tr('R 모드: 95-96 을 정지 버튼 앞에 직렬, 97-98 → 트립등. N 모드 (Fail-safe, 권장): 97-98 을 직렬, 95-96 → 트립등', 'R mode: 95-96 in series before the stop button, 97-98 → trip lamp. N mode (fail-safe, recommended): 97-98 in series, 95-96 → trip lamp'),
+          tr('[속성] 에서 모드와 설정 전류를 정합니다. 단자 번호는 기기 결선도와 맞춰 보세요', 'Set the mode and current in Properties; check the terminal numbers against your unit'),
+        ],
+        tr('시뮬레이션 중 EOCR 을 누르면 트립하고 다시 누르면 리셋합니다. N 모드는 조작 전원이 끊겨도 97-98 이 열려 기동이 안 됩니다 (무전압 해방). 조작 전원이 없으면 R 모드는 트립하지 못합니다.', 'Click the EOCR while simulating to trip it, again to reset. In N mode losing control power also opens 97-98, so the motor cannot start (no-volt release); in R mode it cannot trip without power.'),
+        'eocr-motor',
+      );
+    case 'r_kwh':
+      return g(
+        tr('전력량계 (단상 2선식) 입니다. 전원과 분전반 사이에 넣으면 뒤에 이어진 부하가 쓴 전력량 (kWh) 을 셉니다.', 'A single-phase kWh meter: placed between the supply and the panel, it counts the energy used by everything after it.'),
+        [
+          ['1S · 3S', tr('전원측 (한전 인입 L · N)', 'supply side (incoming L, N)')],
+          ['1L · 3L', tr('부하측 (주 차단기로)', 'load side (to the main breaker)')],
+        ],
+        [tr('인입선 L · N → 1S · 3S, 1L · 3L → 주 누전차단기 → 분기 차단기 → 부하', 'Incoming L, N → 1S, 3S; 1L, 3L → main RCD → branch breakers → loads'), tr('전원측 · 부하측을 바꿔 물리지 않습니다', 'Never swap the supply and load sides')],
+        AUTO() + ' ' + tr('켜진 부하의 정격 전력 × 시간을 더해 표시창과 타임차트 (kWh, 켜진 동안 기울기로 오름) 에 보여 줍니다. 요금은 [해석] 탭의 전력량 · 요금에서 봅니다.', 'It adds rated power × time of the running loads and shows it on the display and the chart (kWh rising while loads run); the bill is in the Analysis tab.'),
+        'kwh-meter',
+      );
     case 'r_imp':
     case 'imp':
       return g(

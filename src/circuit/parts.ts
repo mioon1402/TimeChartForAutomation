@@ -530,6 +530,28 @@ export const PARTS: Record<PartType, PartDef> = {
     box: [-3.4, -5.4, 7.2, 5.4],
     prefix: 'SST',
   },
+  // 전자식 과전류 계전기 (EOCR-SS 꼴): 전동기 선을 관통 구멍에 (L1 L2 L3 → T1 T2 T3, 늘 통함), 조작 전원 A1 · A2, 출력 95-96 · 97-98.
+  // 접점은 모드와 조작 전원에 따라 (엔진 `eocrOut`): R 모드 = 평소 95-96 닫힘 · 트립하면 95-96 열림 97-98 닫힘, N 모드 (Fail-safe) = 전원이 있고 정상이면 95-96 열림 97-98 닫힘
+  r_eocr: {
+    type: 'r_eocr',
+    cat: 'protect',
+    pins: [pin(-2, -3, 'L1'), pin(0, -3, 'L2'), pin(2, -3, 'L3'), pin(-2, 3, 'T1'), pin(0, 3, 'T2'), pin(2, 3, 'T3'), pin(4, -3, '95'), pin(4, 3, '96'), pin(6, -3, '97'), pin(6, 3, '98'), pin(8, -3, 'A1'), pin(8, 3, 'A2')],
+    poles: [
+      [0, 3],
+      [1, 4],
+      [2, 5],
+      [6, 7],
+      [8, 9],
+    ],
+    polesNc: [false, false, false, true, false],
+    operate: 'toggle',
+    load: true,
+    loadPins: [10, 11],
+    box: [-3.3, -3.8, 9.3, 3.8],
+    prefix: 'EOCR',
+  },
+  // 전력량계 (단상 2선식): 위 전원측 1S · 3S, 아래 부하측 1L · 3L (늘 통함). 뒤에 이어진 부하가 쓴 전력량을 센다
+  r_kwh: { type: 'r_kwh', cat: 'output', pins: [pin(-1, -4, '1S'), pin(1, -4, '3S'), pin(-1, 4, '1L'), pin(1, 4, '3L')], poles: [[0, 2], [1, 3]], box: [-3.2, -5, 3.2, 5], prefix: 'WH' },
   // 볼륨 (가변 저항 1 kΩ, 인버터 속도 설정): 아래 1 · 2 (와이퍼) · 3. 손잡이를 시계 방향 (3 쪽) 으로 돌릴수록 2 의 전압이 오른다
   r_pot: { type: 'r_pot', cat: 'switch', pins: [pin(-2, 2, '1'), pin(0, 2, '2'), pin(2, 2, '3')], box: [-3, -3, 3, 3], prefix: 'VR' },
   // 단상 가역 모터 (인덕션 · 리버시블, 콘덴서 운전): C (공통) · A (정) · B (역) · PE. 콘덴서는 A-B 사이 (기기와 함께)
@@ -714,7 +736,7 @@ export const PARTS: Record<PartType, PartDef> = {
 };
 
 /** 실물 배선도 기기 */
-export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot']);
+export const REAL: ReadonlySet<PartType> = new Set(['r_term', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mc', 'r_thr', 'r_pb', 'r_lamp', 'r_motor3', 'r_relay8', 'r_timer8', 'r_my2', 'r_my4', 'r_fuse', 'r_smps', 'r_prox', 'r_ls', 'r_buzzer', 'r_sol', 'r_fan', 'r_pbl', 'r_nbar', 'r_vm', 'r_am', 'r_duct', 'r_rail', 'r_fsw', 'r_float', 'r_psw', 'r_outlet', 'r_motor6', 'r_ss', 'r_estop', 'r_tb', 'r_tsw', 'r_light', 'r_sw', 'r_sw3', 'r_load1', 'r_load3', 'r_panel', 'r_mcb4', 'r_bus', 'r_kepco', 'r_vcb', 'r_tr3', 'r_ss3', 'r_counter', 'r_ssr', 'r_prox2', 'r_tc', 'r_thermo', 'r_plc', 'r_hmi', 'r_tc8', 'r_rtd', 'r_rtd2', 'r_tk4', 'r_sk', 'r_imp', 'r_vfd', 'r_diode', 'r_flr', 'r_tank', 'r_mpcb', 'r_tower', 'r_motor2s', 'r_motor1', 'r_dcmotor', 'r_soft', 'r_pot', 'r_eocr', 'r_kwh']);
 
 /** 부스바: 막대 수, 길이 (칸) */
 export function busSize(p: Part): { bars: number; len: number } {
@@ -783,7 +805,7 @@ export function stripSize(p: Part): [number, number] {
 }
 
 /** 선으로 이은 것과 같은 기기: 단자대 · 퓨즈 · 바 · 전류계는 늘 통한다 */
-export const ALWAYS_ON: ReadonlySet<PartType> = new Set(['fuse', 'fuse3', 'r_tb', 'r_fuse', 'r_nbar', 'r_am']);
+export const ALWAYS_ON: ReadonlySet<PartType> = new Set(['fuse', 'fuse3', 'r_tb', 'r_fuse', 'r_nbar', 'r_am', 'r_kwh']);
 export const PROX_TYPES: ReadonlySet<PartType> = new Set(['prox', 'r_prox']);
 export const SMPS_TYPES: ReadonlySet<PartType> = new Set(['smps', 'r_smps']);
 export const SOL_TYPES: ReadonlySet<PartType> = new Set(['sol', 'r_sol']);
@@ -1150,7 +1172,11 @@ export function partKindName(type: PartType): string {
     case 'r_soft':
       return tr('소프트 스타터', 'Soft starter');
     case 'r_pot':
-      return tr('볼륨 (가변 저항)', 'Potentiometer'); 
+      return tr('볼륨 (가변 저항)', 'Potentiometer');
+    case 'r_eocr':
+      return tr('EOCR (전자식 과전류 계전기)', 'EOCR (electronic overcurrent relay)');
+    case 'r_kwh':
+      return tr('전력량계 (단상 2선식)', 'kWh meter (single-phase)'); 
     case 'r_smps':
       return tr('SMPS (DC 24V 전원)', 'SMPS (24 V DC supply)');
     case 'r_prox':
@@ -1284,6 +1310,7 @@ export function palette(): PaletteGroup[] {
         it('r_diode', tr('다이오드 (직류 코일 서지)', 'Diode (DC coil surge)')),
         it('r_mpcb', tr('모터 보호 차단기 (MPCB)', 'Motor protection breaker (MPCB)'), { amps: 10 }),
         it('r_thr', tr('열동 계전기 THR', 'Overload THR')),
+        it('r_eocr', tr('EOCR (전자식 과전류)', 'EOCR (electronic overload)')),
       ],
     },
     {
@@ -1370,7 +1397,7 @@ export function palette(): PaletteGroup[] {
     {
       title: tr('전원 · 계측기', 'Power supply & meters'),
       mode: 'real',
-      items: [it('r_smps', tr('SMPS (DC 24V)', 'SMPS (24 V DC)')), it('r_vm', tr('전압계', 'Voltmeter')), it('r_am', tr('전류계', 'Ammeter'))],
+      items: [it('r_smps', tr('SMPS (DC 24V)', 'SMPS (24 V DC)')), it('r_vm', tr('전압계', 'Voltmeter')), it('r_am', tr('전류계', 'Ammeter')), it('r_kwh', tr('전력량계 (단상)', 'kWh meter (1-phase)'))],
     },
     {
       title: tr('배선 자재', 'Wiring accessories'),
@@ -1553,7 +1580,7 @@ export const POLE_SYSTEM: Record<string, 'dc' | 'ac' | 'pe' | 'hv'> = { '+24V': 
 
 /** 기호를 따라 움직이는 접점 (코일·타이머·THR·스위치) */
 export const FOLLOWER: ReadonlySet<PartType> = new Set(['no', 'nc', 'km3']);
-export const OPERATOR: ReadonlySet<PartType> = new Set(['pb_no', 'pb_nc', 'sw_no', 'sw_nc', 'estop', 'ls_no', 'ls_nc', 'mcb', 'mcb3', 'ol3', 'prox', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'r_pb', 'r_thr', 'r_ss', 'r_estop', 'r_sw', 'r_sw3', 'r_prox', 'r_ls', 'r_pbl', 'r_fsw', 'r_float', 'r_psw', 'r_ss3', 'r_prox2', 'r_vfd', 'r_mpcb']);
+export const OPERATOR: ReadonlySet<PartType> = new Set(['pb_no', 'pb_nc', 'sw_no', 'sw_nc', 'estop', 'ls_no', 'ls_nc', 'mcb', 'mcb3', 'ol3', 'prox', 'r_mcb1', 'r_mcb2', 'r_mcb3', 'r_mcb4', 'r_vcb', 'r_pb', 'r_thr', 'r_ss', 'r_estop', 'r_sw', 'r_sw3', 'r_prox', 'r_ls', 'r_pbl', 'r_fsw', 'r_float', 'r_psw', 'r_ss3', 'r_prox2', 'r_vfd', 'r_mpcb', 'r_eocr']);
 export const VALVES: ReadonlySet<PartType> = new Set(['v32', 'v52', 'v52d', 'v53']);
 export const CONTACT_A: ReadonlySet<PartType> = new Set(['no', 'pb_no', 'sw_no', 'ls_no']);
 export const CONTACT_B: ReadonlySet<PartType> = new Set(['nc', 'pb_nc', 'sw_nc', 'ls_nc', 'estop']);
@@ -1573,4 +1600,62 @@ export function nextTag(parts: Part[], prefix: string): string {
   const used = new Set(parts.map((p) => p.tag.toUpperCase()));
   for (let n = 1; n < 1000; n++) if (!used.has(`${prefix}${n}`.toUpperCase())) return `${prefix}${n}`;
   return prefix;
+}
+
+// ───────────────────────── 부하 용량 (전기 해석 · 전력량 공용) ─────────────────────────
+
+/** 용량을 적지 않았을 때의 가정값 (W). 제어 기기는 작게 */
+const DEFAULT_W: Partial<Record<PartType, number>> = {
+  r_load1: 2000,
+  r_load3: 7500,
+  r_motor3: 3700,
+  r_motor6: 3700,
+  r_motor2s: 2200,
+  r_motor1: 90,
+  r_dcmotor: 30,
+  r_soft: 5,
+  motor3: 3700,
+  motor: 200,
+  r_light: 100,
+  lamp: 2,
+  r_lamp: 2,
+  buzzer: 3,
+  coil: 5,
+  timer: 3,
+  r_relay8: 3,
+  r_imp: 3,
+  r_flr: 3,
+  r_eocr: 2,
+  imp: 3,
+  r_timer8: 3,
+  r_my2: 2,
+  r_my4: 2,
+  r_buzzer: 3,
+  r_sol: 6,
+  r_counter: 4,
+  r_plc: 10,
+  r_hmi: 8,
+  r_tc: 5,
+  r_tc8: 5,
+  r_tk4: 8,
+  r_ssr: 0.2,
+  r_fan: 20,
+  r_pbl: 2,
+  r_mc: 10,
+  sol: 6,
+  load: 1000,
+};
+
+const MOTOR: ReadonlySet<PartType> = new Set(['motor3', 'r_motor3', 'motor', 'r_motor6', 'r_motor2s', 'r_motor1', 'r_dcmotor']);
+
+/** 해석에서 부하로 보는 부품의 용량: 유효 전력 (W), 역률, 피상 전력 (VA) */
+export function loadRating(p: Part): { w: number; pf: number; va: number; out: number } | null {
+  const base = p.watt ?? DEFAULT_W[p.type];
+  if (base === undefined || base <= 0) return null;
+  const motor = MOTOR.has(p.type);
+  const pf = Math.min(1, Math.max(0.05, p.pf ?? (motor ? 0.85 : p.type === 'r_load3' ? 0.9 : 1)));
+  const eff = Math.min(1, Math.max(0.05, p.eff ?? (motor ? 0.88 : 1)));
+  // 전동기는 적은 값이 축 출력이라 입력은 효율로 나눈다
+  const w = base / eff;
+  return { w, pf, va: w / pf, out: base };
 }

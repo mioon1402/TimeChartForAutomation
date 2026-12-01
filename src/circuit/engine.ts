@@ -1,7 +1,7 @@
 import type { WavePoint } from '../model/types';
 import type { Circuit, OpStep, Part, PartType } from './types';
 import { buildNetlist, type Netlist } from './netlist';
-import { ALWAYS_ON, counterPreset, tankSetting, hmiTag, isLinkedSensor, isPlcPart, isTempCtrl, isTempDevice, pidSetting, rtdElements, rtdInputPins, tempSetting, vfdSetting, OPERATOR, partPins, partPoles, PARTS, plcAddresses, REAL, RPLC, POLE_IDENTITY, POLE_SYSTEM, PROX_TYPES, schedOn, SMPS_TYPES, tswSched, VALVES } from './parts';
+import { ALWAYS_ON, counterPreset, loadRating, tankSetting, hmiTag, isLinkedSensor, isPlcPart, isTempCtrl, isTempDevice, pidSetting, rtdElements, rtdInputPins, tempSetting, vfdSetting, OPERATOR, partPins, partPoles, PARTS, plcAddresses, REAL, RPLC, POLE_IDENTITY, POLE_SYSTEM, PROX_TYPES, schedOn, SMPS_TYPES, tswSched, VALVES } from './parts';
 import { formatTime } from '../model/format';
 import { poleLive } from './supply';
 import type { PlcConfig, SimSettings } from '../plc/types';
@@ -53,6 +53,8 @@ export interface Conductor {
   inst?: boolean;
   /** 수조의 전극봉 두 개: 수위가 이 높이 (%) 이상이면 물로 통한다 (tag = 수조 기호) */
   wet?: number;
+  /** EOCR 출력 접점: a = 97-98 (출력 릴레이가 붙으면 닫힘), b = 95-96 (떨어져 있으면 닫힘) */
+  eocr?: 'a' | 'b';
   /** 3단 셀렉터: 이 자리 (-1 왼쪽, 1 오른쪽) 에서 닫힌다 */
   sel?: -1 | 1;
   /** 직류 2선식 센서: a = 갈색, b = 파랑. 파랑이 + 쪽이거나 갈색이 0V 쪽이면 (거꾸로 이으면) 켜지지 않는다 */
@@ -208,7 +210,7 @@ export interface HmiButton {
   toggle: boolean;
 }
 
-export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower' | 'pot';
+export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower' | 'pot' | 'kwh';
 
 export interface Track {
   key: string;
@@ -277,6 +279,10 @@ export class CircuitModel {
   readonly impTags = new Set<string>();
   /** 수조: 전극봉 높이 · 급수 · 배수 기기 · 속도 (%/s) */
   readonly tankDef = new Map<string, TankDef>();
+  /** EOCR (조작 전원 A1 · A2 를 부하로 등록) */
+  readonly eocrs: Part[] = [];
+  /** 전력량계: 이것을 지나야만 전원에 닿는 부하 (뒤에 이어진 부하) */
+  readonly kwhMeters: { part: Part; tag: string; down: Part[] }[] = [];
   /** 볼륨: 양 끝 (1 · 3) 과 와이퍼 (2) 넷, 처음 손잡이 자리 (%) */
   readonly potDef = new Map<string, { part: Part; ends: [number, number]; wiper: number; pct0: number }>();
   /** 경광등: 공통 COM 넷과 단마다 (R · Y · G · BZ) 넷 */
@@ -351,7 +357,10 @@ export class CircuitModel {
         setKind(tag, 'coil', p);
         push(this.coilParts, tag, p.id);
         if (p.type === 'imp' || p.type === 'r_imp') this.impTags.add(tag);
-      } else if (p.type === 'ol3' || p.type === 'r_thr' || p.type === 'r_vfd') setKind(tag, 'thr', p);
+      } else if (p.type === 'ol3' || p.type === 'r_thr' || p.type === 'r_vfd' || p.type === 'r_eocr') {
+        setKind(tag, 'thr', p);
+        if (p.type === 'r_eocr') this.eocrs.push(p);
+      }
       else if (isLinkedSensor(p)) {
         setKind(tag, 'sensor', p);
         if (!this.sensorDef.has(tag)) this.sensorDef.set(tag, { cyl: normTag(p.cyl!), end: p.end ?? '+' });
@@ -379,12 +388,17 @@ export class CircuitModel {
       const poles = partPoles(p);
       if (poles) {
         // 단자대는 늘 통한다. 8핀 타이머의 1-3 · 1-4 는 순시로 고를 수 있다
-        const always = ALWAYS_ON.has(p.type);
         poles.forEach(([i, j], k) => {
+          // EOCR 의 관통 주회로는 늘 통한다 (전동기 선이 구멍을 지나갈 뿐)
+          const always = ALWAYS_ON.has(p.type) || (p.type === 'r_eocr' && k < 3);
           const a = this.net.pinNet.get(`${p.id}:${i}`)!;
           const b = this.net.pinNet.get(`${p.id}:${j}`)!;
           if ((p.type === 'r_tc' || p.type === 'r_tk4') && k === 1) {
             this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: false, always: false, al: true });
+            return;
+          }
+          if (p.type === 'r_eocr' && k >= 3) {
+            this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: false, always: false, eocr: k === 3 ? 'b' : 'a' });
             return;
           }
           this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: p.type === 'r_thermo' ? !!p.ncOut : def.polesNc?.[k] ?? !!def.nc, always, inst: (p.type === 'r_timer8' && !!p.inst13 && k < 2) || ((p.type === 'no' || p.type === 'nc') && !!p.inst13) || (p.type === 'r_soft' && k < 3), ...(p.type === 'r_ss3' ? { sel: k === 0 ? (-1 as const) : (1 as const) } : p.type === 'sw_no' && p.sel ? { sel: p.sel } : {}) });
@@ -445,6 +459,22 @@ export class CircuitModel {
         this.faultDev.set(tag, { part: p, live: livePins(p).map(pin), pe: pe >= 0 ? pin(pe) : null });
         if (!this.tagLabel.has(tag)) this.tagLabel.set(tag, p.tag.trim());
       }
+    }
+    // 전력량계: 이것의 극을 빼고 모든 접점을 닫아도 전원 상 (L · +24V) 에 닿지 못하는 부하 = 뒤에 이어진 부하
+    for (const p of circuit.parts) {
+      if (p.type !== 'r_kwh') continue;
+      const groups = (skip: boolean) => {
+        const parent = Array.from({ length: this.net.count }, (_, i) => i);
+        const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+        for (const k of this.conductors) if (!(skip && k.part.id === p.id)) parent[find(k.a)] = find(k.b);
+        const hot = new Set(this.sources.filter((x) => x.id === 'L1' || x.id === 'L2' || x.id === 'L3' || x.id === '+24V').map((x) => find(x.net)));
+        return (n: number) => hot.has(find(n));
+      };
+      const withM = groups(false);
+      const without = groups(true);
+      const pinsOf = (q: Part) => (PARTS[q.type].selfCoil ?? PARTS[q.type].loadPins ?? partPins(q).map((_, i) => i)).map((i) => this.net.pinNet.get(`${q.id}:${i}`)!).filter((n) => n !== undefined);
+      const down = this.loads.filter((q) => q.id !== p.id && pinsOf(q).some(withM) && !pinsOf(q).some(without));
+      this.kwhMeters.push({ part: p, tag: tagKey(p), down });
     }
     // 8핀 · PID 조절기: 측온저항체가 A · B · B' 에 제대로 이어졌는가 (접점 · 단자대가 다 만들어진 뒤에)
     for (const d of this.tempDef.values())
@@ -611,6 +641,8 @@ export class CircuitSim {
   readonly flr = new Map<string, boolean>();
   /** 볼륨 손잡이 자리 (%) */
   readonly pot = new Map<string, number>();
+  /** 전력량계: 센 전력량 (kWh, 부품 id 마다) */
+  readonly kwh = new Map<string, number>();
   readonly openPhase = new Set<string>();
   shorted = false;
   readonly plcIn = new Map<string, boolean[]>();
@@ -673,6 +705,7 @@ export class CircuitSim {
     for (const [tag, d] of m.tankDef) this.tanks.set(tag, { pv: d.lv0, since: 0, rate: 0, goal: d.lv0, forced: false });
     for (const tag of m.flrDef.keys()) this.flr.set(tag, false);
     for (const [tag, d] of m.potDef) this.pot.set(tag, d.pct0);
+    for (const k of m.kwhMeters) this.kwh.set(k.part.id, 0);
     for (const tag of m.tempDef.keys()) this.temps.set(tag, { hot: false, alHot: false, out: false, al: false, pidOn: false, cycleAt: null, offAt: null, integ: 0, lastPv: null, mv: 0 });
     for (const tag of m.cylDef.keys()) this.cyl.set(tag, { pos: 0, target: 0, atPlus: false, atMinus: true, hold: false });
     for (const v of m.valves) this.valvePos.set(v.part.id, v.part.type === 'v53' ? 'c' : 'b');
@@ -832,6 +865,23 @@ export class CircuitSim {
 
   loadOn(tag: string): boolean {
     return (this.m.loadParts.get(tag) ?? []).some((id) => this.energized.has(id));
+  }
+
+  /**
+   * EOCR 출력 릴레이가 붙어 있나: R 모드는 조작 전원이 있을 때 트립하면 붙음 (95-96 열림 · 97-98 닫힘),
+   * N 모드 (Fail-safe) 는 조작 전원이 있고 정상이면 붙음 (트립 · 정전이면 떨어짐)
+   */
+  eocrOut(p: Part, tag: string): boolean {
+    const pw = !!this.powered.get(p.id);
+    const trip = !!this.act.get(tag);
+    return p.failSafe ? pw && !trip : pw && trip;
+  }
+
+  /** 전력량계 뒤에 지금 켜진 부하의 전력 합 (W, 정격으로) */
+  kwhPower(id: string): number {
+    const k = this.m.kwhMeters.find((x) => x.part.id === id);
+    if (!k) return 0;
+    return k.down.reduce((w, q) => w + (this.energized.has(q.id) ? loadRating(q)?.w ?? 0 : 0), 0);
   }
 
   /** 볼륨을 돌린다 (%, 0~100) */
@@ -1182,6 +1232,10 @@ export class CircuitSim {
   conductorClosed(c: Conductor): boolean {
     if (c.sel !== undefined) return (this.sel.get(c.tag) ?? 0) === c.sel;
     if (c.al) return !!this.temps.get(c.tag)?.al;
+    if (c.eocr) {
+      const on = this.eocrOut(c.part, c.tag);
+      return c.eocr === 'a' ? on : !on;
+    }
     if (c.wet !== undefined) {
       // 전극 끝에 딱 닿은 순간: 오르는 중이면 잠김, 내리는 중이면 떨어짐 (그 순간이 사건이 되게)
       const lv = this.tankLevel(c.tag);
@@ -1536,6 +1590,14 @@ export class CircuitSim {
         return true;
       }
     }
+    // EOCR 조작 전원 (A1 · A2)
+    for (const p of this.m.eocrs) {
+      const want = this.energized.has(p.id);
+      if (want !== (this.powered.get(p.id) ?? false)) {
+        this.powered.set(p.id, want);
+        return true;
+      }
+    }
     // 3선식 센서·SMPS 전원
     for (const s of this.m.proxs) {
       const want = powerBetween(this.netPole[s.bn], this.netPole[s.bu], true);
@@ -1827,6 +1889,8 @@ export class CircuitSim {
 
   private moveTo(t2: number): void {
     const dt = t2 - this.t;
+    // 전력량: 지금 켜진 부하의 정격 전력 × 시간 (W · ms → kWh)
+    if (dt > 0) for (const k of this.m.kwhMeters) this.kwh.set(k.part.id, (this.kwh.get(k.part.id) ?? 0) + (this.kwhPower(k.part.id) * dt) / 3.6e9);
     for (const [tag, st] of this.cyl) {
       if (st.pos === st.target || st.hold) continue;
       if (dt > 0) {
@@ -1973,6 +2037,8 @@ export class CircuitSim {
     for (const [tag, ids] of m.loadParts) {
       const k = m.tagKind.get(tag);
       if (k === 'coil' || k === 'timer' || k === 'counter' || k === 'temp' || k === 'flr') continue;
+      // EOCR 의 조작 전원은 출력 칸을 따로 만들지 않는다 (트립 칸만)
+      if (ids.every((id) => m.circuit.parts.find((p) => p.id === id)?.type === 'r_eocr')) continue;
       const types = new Set(ids.map((id) => m.circuit.parts.find((p) => p.id === id)!.type));
       const motor = types.has('motor3') || types.has('motor') || types.has('r_motor3') || types.has('r_motor2s') || types.has('r_motor1') || types.has('r_dcmotor');
       const t = this.tracks.length;
@@ -1982,6 +2048,8 @@ export class CircuitSim {
     for (const [tag, p] of m.cylDef) {
       this.tracks.push({ key: `cyl:${tag}`, tag: m.label(tag), kind: 'cyl', part: p, points: [], last: null });
     }
+    // 전력량계 (아날로그 kWh)
+    for (const k of m.kwhMeters) this.tracks.push({ key: `kwh:${k.tag}`, tag: k.part.tag.trim() || 'WH', kind: 'kwh', part: k.part, points: [], last: null });
     // 볼륨 손잡이 자리 (아날로그 %)
     for (const [tag, d] of m.potDef) this.tracks.push({ key: `pot:${tag}`, tag: m.label(tag), kind: 'pot', part: d.part, points: [], last: null });
     // 경광등: 선이 이어진 단만 (R · Y · G · BZ)
@@ -2065,6 +2133,8 @@ export class CircuitSim {
         return this.towerOn.get(tr.part.id)?.[tr.idx!] ? 1 : 0;
       case 'pot':
         return this.pot.get(tag) ?? 0;
+      case 'kwh':
+        return Math.round((this.kwh.get(tr.part.id) ?? 0) * 1e5) / 1e5;
       case 'cyl':
         return this.cyl.get(tag)?.target ?? 0;
       case 'plcIn':
@@ -2079,7 +2149,7 @@ export class CircuitSim {
     for (const tr of this.tracks) {
       const v = this.trackValue(tr);
       // 온도는 값이 같아도 바뀌는 속도가 달라지면 점을 찍는다 (그래야 차트의 선이 그 자리에서 꺾인다)
-      const key = tr.kind === 'tempVal' ? `${v}|${this.zones.get(tr.key.slice(3))?.rate ?? 0}` : tr.kind === 'level' ? `${v}|${this.tanks.get(tr.key.slice(3))?.rate ?? 0}` : tr.kind === 'vfdHz' ? `${v}|${this.vfd.get(tr.part.id)?.rate ?? 0}` : v;
+      const key = tr.kind === 'tempVal' ? `${v}|${this.zones.get(tr.key.slice(3))?.rate ?? 0}` : tr.kind === 'level' ? `${v}|${this.tanks.get(tr.key.slice(3))?.rate ?? 0}` : tr.kind === 'kwh' ? `${v}|${this.kwhPower(tr.part.id)}` : tr.kind === 'vfdHz' ? `${v}|${this.vfd.get(tr.part.id)?.rate ?? 0}` : v;
       if (tr.last !== null && tr.last === key) continue;
       const pt: WavePoint = { t, v };
       if (tr.kind === 'cyl') {
@@ -2210,7 +2280,7 @@ export function runScenario(c: Circuit, model: CircuitModel = new CircuitModel(c
     }
   }
   // 온도 · 수위는 사건 사이에도 바뀌므로 끝 시각의 값을 한 번 더 찍는다
-  if (model.tempZones.size || model.tankDef.size) sim.record();
+  if (model.tempZones.size || model.tankDef.size || model.kwhMeters.length) sim.record();
   let last = lastOp;
   for (const tr of sim.tracks) {
     const p = tr.points[tr.points.length - 1];

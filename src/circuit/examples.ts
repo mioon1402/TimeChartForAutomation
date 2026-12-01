@@ -1976,6 +1976,113 @@ function dcMotorRev(): Circuit {
   return b.done();
 }
 
+// ───────────────────── EOCR 전동기 보호 (N 모드 · Fail-safe) ─────────────────────
+
+/**
+ * 펌프 7.5 kW: MCCB → MC1 → EOCR1 관통 → 전동기. EOCR 은 N 모드 (Fail-safe): 조작 전원이 들어오면 97-98 이 닫혀 기동할 수 있고,
+ * 과전류 트립 · 조작 전원 정전이면 97-98 이 열려 MC1 이 떨어진다. 95-96 (트립 · 정전 때 닫힘) → 트립등 YL1
+ */
+function eocrMotor(): Circuit {
+  const b = new Builder();
+  const T = (pole: 'L1' | 'L2' | 'L3' | 'N' | 'PE', x: number) => b.part('r_term', x, 0, '', { pole });
+  const [t1, t2, t3, tN, tPE] = [T('L1', 2), T('L2', 4), T('L3', 6), T('N', 8), T('PE', 10)];
+  const mccb = b.part('r_mcb3', 4, 6, 'MCCB', { name: tr('펌프 전원', 'Pump supply'), amps: 30 });
+  const f1 = b.part('r_fuse', 16, 6, 'F1', { name: tr('조작 회로', 'Control'), amps: 2 });
+  const mc = b.part('r_mc', 5, 20, 'MC1', { name: tr('펌프 운전', 'Pump run'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const eocr = b.part('r_eocr', 4, 34, 'EOCR1', { name: tr('펌프 보호', 'Pump protection'), amps: 18, failSafe: true });
+  const m1 = b.part('r_motor3', 4, 48, 'M1', { name: tr('펌프 7.5 kW', 'Pump 7.5 kW'), spec: 'AC 380V 7.5kW', watt: 7500 });
+  const pb0 = b.part('r_pb', 30, 8, 'PB0', { name: tr('정지', 'Stop'), color: 'red' });
+  const pb1 = b.part('r_pb', 36, 8, 'PB1', { name: tr('기동', 'Start'), color: 'green' });
+  const rl = b.part('r_lamp', 44, 12, 'RL1', { name: tr('운전', 'Running'), color: 'red' });
+  const yl = b.part('r_lamp', 50, 12, 'YL1', { name: tr('EOCR 트립', 'EOCR trip'), color: 'yellow' });
+  b.part('text', 0, -5, '', { text: tr('EOCR N 모드 (Fail-safe): 조작 전원이 들어와야 97-98 이 닫혀 기동 가능 → 과전류 트립 · 정전이면 97-98 열림 (MC1 떨어짐) · 95-96 닫힘 (트립등)', 'EOCR N mode (fail-safe): 97-98 closes once powered so the pump can start; a trip or power loss opens 97-98 (MC1 drops) and closes 95-96 (trip lamp)') });
+  routeNets(b, 'eocr-motor', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [t1, ''], [mccb, '1']);
+    net('black', [t2, ''], [mccb, '3']);
+    net('grey', [t3, ''], [mccb, '5']);
+    net('brown', [mccb, '2'], [mc, '1/L1'], [f1, '1']);
+    net('black', [mccb, '4'], [mc, '3/L2']);
+    net('grey', [mccb, '6'], [mc, '5/L3']);
+    net('brown', [mc, '2/T1'], [eocr, 'L1']);
+    net('black', [mc, '4/T2'], [eocr, 'L2']);
+    net('grey', [mc, '6/T3'], [eocr, 'L3']);
+    net('brown', [eocr, 'T1'], [m1, 'U']);
+    net('black', [eocr, 'T2'], [m1, 'V']);
+    net('grey', [eocr, 'T3'], [m1, 'W']);
+    net('gy', [tPE, ''], [m1, 'PE']);
+    // 조작: F1 → EOCR A1 · 97 · 95, 98 → 정지 PB0 (b) → 기동 PB1 (a) ∥ MC1 13-14 → MC1 코일 · 운전등, 96 → 트립등
+    net('red', [f1, '2'], [eocr, 'A1'], [eocr, '97'], [eocr, '95']);
+    net('red', [eocr, '98'], [pb0, '11']);
+    net('red', [pb0, '12'], [pb1, '23'], [mc, '13NO']);
+    net('red', [pb1, '24'], [mc, '14NO'], [mc, 'A1'], [rl, 'X1']);
+    net('red', [eocr, '96'], [yl, 'X1']);
+    net('blue', [tN, ''], [eocr, 'A2'], [mc, 'A2'], [rl, 'X2'], [yl, 'X2']);
+    return nets;
+  });
+  b.op(1000, 'PB1', 'press', tr('기동', 'Start'));
+  b.op(4000, 'EOCR1', 'on', tr('과전류 트립', 'Overcurrent trip'));
+  b.op(3000, 'EOCR1', 'off', tr('리셋', 'Reset'));
+  b.op(1000, 'PB1', 'press', tr('다시 기동', 'Start again'));
+  b.op(3000, 'PB0', 'press', tr('정지', 'Stop'));
+  const c = b.done();
+  c.duration = 15000;
+  return c;
+}
+
+// ───────────────────── 단상 전력량계 + 분전반 (가정 · 사무실) ─────────────────────
+
+/**
+ * 단상 220 V: 인입 L · N → 전력량계 WH1 (1S · 3S → 1L · 3L) → 주 누전차단기 → 분기 차단기 3개 → 히터 2 kW · 전등 100 W · 전기 포트 1 kW.
+ * 3시간 30분 동안 켜고 끈 만큼 전력량계가 센다: 2 kW × 1 h + 0.1 kW × 3 h + 1 kW × 0.5 h = 2.8 kWh
+ */
+function kwhMeter(): Circuit {
+  const b = new Builder();
+  const tL = b.part('r_term', 2, 0, '', { pole: 'L' });
+  const tN = b.part('r_term', 4, 0, '', { pole: 'N' });
+  const wh = b.part('r_kwh', 3, 8, 'WH1', { name: tr('전력량계', 'kWh meter') });
+  const elb = b.part('r_mcb2', 3, 20, 'ELB1', { name: tr('주 누전차단기', 'Main RCD'), spec: 'AC 220V 30A', amps: 30, elb: true });
+  const mcbs = [0, 1, 2].map((k) => b.part('r_mcb2', 14 + 8 * k, 30, `MCB${k + 1}`, { name: [tr('히터', 'Heater'), tr('전등', 'Lighting'), tr('콘센트', 'Outlets')][k], spec: 'AC 220V 20A', amps: 20 }));
+  const sws = [0, 1, 2].map((k) => b.part('r_sw', 14 + 8 * k, 40, `S${k + 1}`, { name: [tr('히터', 'Heater'), tr('전등', 'Light'), tr('전기 포트', 'Kettle')][k] }));
+  const ld1 = b.part('r_load1', 14, 50, 'LD1', { name: tr('히터 2 kW', 'Heater 2 kW'), watt: 2000 });
+  const el1 = b.part('r_light', 22, 50, 'EL1', { name: tr('전등 100 W', 'Light 100 W'), watt: 100 });
+  const ld2 = b.part('r_load1', 30, 50, 'LD2', { name: tr('전기 포트 1 kW', 'Kettle 1 kW'), watt: 1000 });
+  b.part('text', 0, -5, '', { text: tr('전력량계: 인입 → 전력량계 → 주 누전차단기 → 분기. 켜진 부하의 전력 × 시간 = kWh (요금은 [해석] 탭)', 'kWh meter: incoming → meter → main RCD → branches; rated power × time of running loads = kWh (bill in the Analysis tab)') });
+  routeNets(b, 'kwh-meter', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [tL, ''], [wh, '1S']);
+    net('blue', [tN, ''], [wh, '3S']);
+    net('brown', [wh, '1L'], [elb, '1']);
+    net('blue', [wh, '3L'], [elb, '3']);
+    net('brown', [elb, '2'], ...mcbs.map((m): NetPin => [m, '1']));
+    net('blue', [elb, '4'], ...mcbs.map((m): NetPin => [m, '3']));
+    const loads: [Part, string, string][] = [
+      [ld1, 'L', 'N'],
+      [el1, 'L', 'N'],
+      [ld2, 'L', 'N'],
+    ];
+    loads.forEach(([ld, l, n], k) => {
+      net('brown', [mcbs[k], '2'], [sws[k], '1']);
+      net('black', [sws[k], '2'], [ld, l]);
+      net('blue', [mcbs[k], '4'], [ld, n]);
+    });
+    return nets;
+  });
+  const MIN = 60_000;
+  b.op(10 * MIN, 'S1', 'on', tr('히터 켬', 'Heater on'));
+  b.op(0, 'S2', 'on', tr('전등 켬', 'Light on'));
+  b.op(60 * MIN, 'S1', 'off', tr('히터 끔 (1시간)', 'Heater off (1 h)'));
+  b.op(30 * MIN, 'S3', 'on', tr('전기 포트 켬', 'Kettle on'));
+  b.op(30 * MIN, 'S3', 'off', tr('전기 포트 끔 (30분)', 'Kettle off (30 min)'));
+  b.op(60 * MIN, 'S2', 'off', tr('전등 끔 (3시간)', 'Light off (3 h)'));
+  const c = b.done();
+  c.system = '1p2w';
+  c.duration = 210 * MIN;
+  return c;
+}
+
 // ───────────────────── 계단 조명: 세 곳의 푸시버튼 + 임펄스 릴레이 ─────────────────────
 
 /**
@@ -2766,6 +2873,8 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'vfd-pot': 'motor',
   'soft-start': 'motor',
   'dc-motor-rev': 'panel',
+  'eocr-motor': 'motor',
+  'kwh-meter': 'home',
   'pid-learn': 'temp',
   'freezer-defrost': 'temp',
   'water-heater': 'temp',
@@ -2860,6 +2969,18 @@ export function circuitExamples(): CircuitExample[] {
       name: tr('직류 모터 정 · 역 (릴레이로 극성 바꾸기 · 다이오드)', 'DC motor forward / reverse (polarity relays, diodes)'),
       desc: tr('각형 4c 릴레이 두 대가 DC 24V 모터의 + · − 를 바꿔 정 · 역, b접점 인터록, 코일마다 서지 흡수 다이오드', 'Two 4-pole relays swap the 24 V motor polarity; NC interlocks and a surge diode on each coil'),
       build: dcMotorRev,
+    },
+    {
+      id: 'eocr-motor',
+      name: tr('EOCR 전동기 보호 (N 모드 · Fail-safe, 트립등)', 'EOCR motor protection (N mode, fail-safe, trip lamp)'),
+      desc: tr('MCCB → 전자접촉기 → EOCR 관통 → 펌프 7.5 kW. N 모드라 조작 전원이 들어와야 97-98 이 닫혀 기동, 트립하면 펌프 정지 · 트립등 (95-96)', 'MCCB → contactor → through the EOCR → 7.5 kW pump; in N mode 97-98 closes only with control power, a trip stops the pump and lights the trip lamp (95-96)'),
+      build: eocrMotor,
+    },
+    {
+      id: 'kwh-meter',
+      name: tr('단상 전력량계 + 분전반 (전력량 · 요금)', 'Single-phase kWh meter and panel (energy, bill)'),
+      desc: tr('인입 → 전력량계 → 주 누전차단기 → 분기 3개. 히터 · 전등 · 전기 포트를 켜고 끈 만큼 kWh 가 오르고 (2.8 kWh), [해석] 탭에서 요금', 'Incoming → meter → main RCD → three branches; kWh rises as the heater, light and kettle run (2.8 kWh), bill in the Analysis tab'),
+      build: kwhMeter,
     },
     {
       id: 'water-supply',
