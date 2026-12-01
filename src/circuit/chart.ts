@@ -106,6 +106,10 @@ function defaultName(p: Part): string {
       return t_('EOCR 트립', 'EOCR trip');
     case 'r_kwh':
       return t_('전력량계', 'kWh meter');
+    case 'r_photo':
+      return t_('자동점멸기', 'Twilight switch');
+    case 'r_pir':
+      return t_('인체감지 센서', 'Motion sensor');
     case 'r_tank':
       return t_('수조', 'Tank');
     case 'r_tc':
@@ -207,7 +211,7 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
     }
     if (tr.kind !== 'selector') {
       // 인버터 고장 (눌러서 트립) 은 이름 뒤에 고장을 붙인다
-      out.push(bit(tr, 'input', G.op, tr.part.type === 'r_vfd' ? { name: `${nameOf(c, keyTag(tr), tr.part)} ${t_('고장 (트립)', 'fault (trip)')}` } : {}));
+      out.push(bit(tr, 'input', G.op, tr.part.type === 'r_vfd' ? { name: `${nameOf(c, keyTag(tr), tr.part)} ${t_('고장 (트립)', 'fault (trip)')}` } : tr.part.type === 'r_pir' ? { name: `${nameOf(c, keyTag(tr), tr.part)} ${t_('감지 (사람)', 'motion')}`, onLabel: t_('감지', 'ON') } : {}));
       continue;
     }
     // 3단 셀렉터: 자리 이름으로 (가운데는 0)
@@ -351,6 +355,11 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
     out.push({ ...bit(ie, 'internal', t_('누전 · 지락', 'Earth faults'), { address: `${tr.tag}.IE`, name: `${name} ${t_('지락 전류', 'earth current')} (A)` }), kind: 'analog', points: p, analogMin: 0, analogMax: hi, unit: 'A' });
   }
 
+  // 자동점멸기 · 인체감지 센서: 어두움 (어두운 시간 · 손으로 가림) 과 출력 (L → LOAD)
+  for (const tr of res.tracks.filter((t) => t.kind === 'luxDark' || t.kind === 'luxOut')) {
+    const name = nameOf(c, keyTag(tr), tr.part);
+    out.push(tr.kind === 'luxDark' ? bit(tr, 'sensor', G.sensor, { address: `${tr.tag}.DK`, name: `${name} ${t_('어두움 (가림 포함)', 'dark (or covered)')}`, onLabel: t_('어두움', 'DARK'), offLabel: t_('밝음', 'LIGHT') }) : bit(tr, 'sensor', G.sensor, { address: `${tr.tag}.OUT`, name: `${name} ${t_('출력', 'output')}`, onLabel: 'ON', offLabel: 'OFF' }));
+  }
   // 타임 스위치: 접점 (설정 시각은 이름에 넣지 않는다: 이름은 한 번 정해지면 유지되므로 설정을 바꾸면 틀려진다)
   for (const tr of res.tracks.filter((t) => t.kind === 'tsw')) {
     out.push(bit(tr, 'timer', G.timer, { name: `${nameOf(c, keyTag(tr), tr.part)} ${t_('접점', 'contact')}`, onLabel: 'ON', offLabel: 'OFF' }));

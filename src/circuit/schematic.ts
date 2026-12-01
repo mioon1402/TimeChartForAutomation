@@ -349,6 +349,8 @@ const UNSUPPORTED: Partial<Record<PartType, string>> = {
   r_soft: tr('소프트 스타터', 'soft starter'),
   r_pot: tr('볼륨', 'potentiometer'),
   r_eocr: 'EOCR',
+  r_photo: tr('자동점멸기', 'twilight switch'),
+  r_pir: tr('인체감지 센서', 'motion sensor'),
   r_tk4: tr('PID 온도 조절기', 'PID temperature controller'),
   r_rtd2: tr('측온저항체', 'RTD sensor'),
   r_rtd: tr('측온저항체', 'RTD sensor'),

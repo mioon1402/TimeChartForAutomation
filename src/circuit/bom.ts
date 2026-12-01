@@ -1,5 +1,5 @@
 import type { Circuit, Part, PartType } from './types';
-import { CONTACT_A, CONTACT_B, compareTags, counterPreset, isPlcPart, isTempDevice, pidSetting, pos3Labels, skValues, tankSetting, vfdSetting, tempSetting, timerText, lampColorName, OPERATOR, partKindName, partPins, PARTS, plcAddresses, REAL, tbSize, tswSched, VALVES, busSize, BUS_CELL_M } from './parts';
+import { CONTACT_A, CONTACT_B, compareTags, counterPreset, darkWindow, isPlcPart, isTempDevice, pidSetting, pos3Labels, skValues, tankSetting, vfdSetting, tempSetting, timerText, lampColorName, OPERATOR, partKindName, partPins, PARTS, plcAddresses, REAL, tbSize, tswSched, VALVES, busSize, BUS_CELL_M } from './parts';
 import { airDriven, CircuitModel, normTag, tagKey } from './engine';
 import { isContactor } from './chart';
 import { formatClock, formatTime } from '../model/format';
@@ -85,6 +85,8 @@ const CAT_ORDER: Partial<Record<PartType, number>> = {
   r_pot: 6,
   r_eocr: 2,
   r_kwh: 0,
+  r_photo: 5,
+  r_pir: 5,
   r_flr: 4,
   r_tank: 7,
   r_smps: 1,
@@ -270,6 +272,12 @@ function kindAndSpec(c: Circuit, tag: string, p: Part, a: number, b: number, mai
       return { kind: tr('전자식 과전류 계전기 (EOCR)', 'Electronic overcurrent relay (EOCR)'), spec: [p.spec?.trim() || tr('관통형, 조작 전원 AC/DC 24-240V', 'through-hole, control AC/DC 24-240V'), p.amps ? tr(`설정 ${p.amps}A`, `set ${p.amps}A`) : '', p.failSafe ? tr('N 모드 (Fail-safe)', 'N mode (fail-safe)') : tr('R 모드', 'R mode'), tr('출력 95-96 · 97-98', 'outputs 95-96, 97-98')].filter(Boolean).join(', ') };
     case 'r_kwh':
       return { kind: tr('전력량계 (단상 2선식)', 'kWh meter (single-phase 2-wire)'), spec: p.spec?.trim() || '220V 5(60)A' };
+    case 'r_photo': {
+      const [a, b] = darkWindow(p);
+      return { kind: tr('자동점멸기 (광센서)', 'Twilight switch (photocell)'), spec: [p.spec?.trim() || tr('AC 220V, 3선식', 'AC 220V, 3-wire'), tr(`어두움 ${formatClock(a)}~${formatClock(b)} (시뮬레이션)`, `dark ${formatClock(a)}–${formatClock(b)} (simulation)`)].join(', ') };
+    }
+    case 'r_pir':
+      return { kind: tr('인체감지 센서 스위치', 'Motion sensor switch (PIR)'), spec: [p.spec?.trim() || tr('AC 220V, 3선식', 'AC 220V, 3-wire'), tr(`유지 ${formatTime(Math.max(100, p.preset ?? 30000), 's')}`, `hold ${formatTime(Math.max(100, p.preset ?? 30000), 's')}`), p.dark ? tr('어두울 때만', 'dark only') : ''].filter(Boolean).join(', ') };
     case 'r_pot':
       return { kind: tr('볼륨 (가변 저항)', 'Potentiometer'), spec: p.spec?.trim() || tr('1 kΩ 1/2 W, 인버터 속도 설정용', '1 kΩ 1/2 W, inverter speed setting') };
     case 'r_motor1':
@@ -658,6 +666,13 @@ export function checkCircuit(c: Circuit, model: CircuitModel = new CircuitModel(
     for (const s of [p.solA, p.type === 'v52d' || p.type === 'v53' ? p.solB : undefined]) {
       if (s?.trim() && !model.loadParts.has(normTag(s))) out.push({ level: 'error', msg: tr(`${name}: 솔레노이드 ${s} 이(가) 회로에 없습니다`, `${name}: solenoid ${s} not in the circuit`), partIds: [p.id] });
     }
+  }
+  // 자동점멸기 · 인체감지 센서: 전원 L · N 과 부하 쪽 LOAD
+  for (const d of model.luxDef.values()) {
+    const p = d.part;
+    const wired = (n: number | undefined) => n !== undefined && (model.net.pinCount[n] > 1 || model.net.hasWire[n]);
+    if (!wired(d.l) || !wired(d.n)) out.push({ level: 'warn', msg: tr(`${p.tag}: 전원 L · N 을 이어야 센서가 동작합니다`, `${p.tag}: wire L and N to power the sensor`), partIds: [p.id] });
+    if (!wired(model.net.pinNet.get(`${p.id}:2`))) out.push({ level: 'warn', msg: tr(`${p.tag}: LOAD 를 전등 (부하) 에 이으세요`, `${p.tag}: wire LOAD to the light`), partIds: [p.id] });
   }
   // 타임 스위치: 시계 전원, 설정
   for (const d of model.tswDef.values()) {

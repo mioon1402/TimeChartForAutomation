@@ -1,7 +1,7 @@
 import type { WavePoint } from '../model/types';
 import type { Circuit, OpStep, Part, PartType } from './types';
 import { buildNetlist, type Netlist } from './netlist';
-import { ALWAYS_ON, counterPreset, loadRating, tankSetting, hmiTag, isLinkedSensor, isPlcPart, isTempCtrl, isTempDevice, pidSetting, rtdElements, rtdInputPins, tempSetting, vfdSetting, OPERATOR, partPins, partPoles, PARTS, plcAddresses, REAL, RPLC, POLE_IDENTITY, POLE_SYSTEM, PROX_TYPES, schedOn, SMPS_TYPES, tswSched, VALVES } from './parts';
+import { ALWAYS_ON, counterPreset, darkWindow, loadRating, tankSetting, hmiTag, isLinkedSensor, isPlcPart, isTempCtrl, isTempDevice, pidSetting, rtdElements, rtdInputPins, tempSetting, vfdSetting, OPERATOR, partPins, partPoles, PARTS, plcAddresses, REAL, RPLC, POLE_IDENTITY, POLE_SYSTEM, PROX_TYPES, schedOn, SMPS_TYPES, tswSched, VALVES } from './parts';
 import { formatTime } from '../model/format';
 import { poleLive } from './supply';
 import type { PlcConfig, SimSettings } from '../plc/types';
@@ -55,6 +55,8 @@ export interface Conductor {
   wet?: number;
   /** EOCR 출력 접점: a = 97-98 (출력 릴레이가 붙으면 닫힘), b = 95-96 (떨어져 있으면 닫힘) */
   eocr?: 'a' | 'b';
+  /** 자동점멸기 · 인체감지 센서의 출력 (L → LOAD): 센서 상태 (`CircuitSim.lux`) 를 따른다 */
+  lux?: boolean;
   /** 3단 셀렉터: 이 자리 (-1 왼쪽, 1 오른쪽) 에서 닫힌다 */
   sel?: -1 | 1;
   /** 직류 2선식 센서: a = 갈색, b = 파랑. 파랑이 + 쪽이거나 갈색이 0V 쪽이면 (거꾸로 이으면) 켜지지 않는다 */
@@ -210,7 +212,7 @@ export interface HmiButton {
   toggle: boolean;
 }
 
-export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower' | 'pot' | 'kwh';
+export type TrackKind = 'operator' | 'selector' | 'sensor' | 'coil' | 'impOut' | 'vfdHz' | 'timerCoil' | 'timerOut' | 'tsw' | 'counterVal' | 'counterOut' | 'tempVal' | 'tempOut' | 'tempAlarm' | 'tempSw' | 'load' | 'motor' | 'cyl' | 'plcIn' | 'plcOut' | 'leak' | 'earthA' | 'level' | 'flrOut' | 'tower' | 'pot' | 'kwh' | 'luxDark' | 'luxOut';
 
 export interface Track {
   key: string;
@@ -235,6 +237,11 @@ export class CircuitModel {
   readonly timerParts = new Map<string, string[]>();
   /** preset = 설정 시간 (플리커는 켜짐 시간), off = 플리커의 꺼짐 시간 */
   readonly timerDef = new Map<string, { mode: 'on' | 'off' | 'flicker' | 'interval'; preset: number; off: number }>();
+  /**
+   * 자동점멸기 (photo: 어두운 시간 · 손으로 가리면 켬) · 인체감지 센서 (pir: 감지하면 켜고 마지막 감지 뒤 hold ms 유지, dark 면 어두울 때만).
+   * 전원 넷 L · N, 어두운 시간 [시작, 끝] (하루 안의 ms)
+   */
+  readonly luxDef = new Map<string, { part: Part; kind: 'photo' | 'pir'; l: number; n: number; dark: [number, number] | null; hold: number }>();
   /** 24시간 타임 스위치: 시계 전원 넷 (L · N) 과 켜지는 구간 */
   readonly tswDef = new Map<string, { part: Part; l: number; n: number; sched: [number, number][] }>();
   /** 프리셋 카운터: 입력 CP · RST · COM 넷 (무전압 접점 입력: COM 과 이어지면 들어온 것) */
@@ -350,6 +357,13 @@ export class CircuitModel {
           const s = tankSetting(p);
           this.tankDef.set(tag, { part: p, label: p.tag.trim() || 'TANK', lv0: s.lv0, e: s.e, fill: normTag(p.fillTag ?? ''), drain: normTag(p.drainTag ?? ''), fillRate: s.fill, drainRate: s.drain, useRate: s.use });
         }
+      } else if (p.type === 'r_photo' || p.type === 'r_pir') {
+        // 손으로 가림 (자동점멸기) · 사람 지나감 (인체감지) 을 조작으로 다룬다
+        setKind(tag, 'operator', p);
+        if (!this.luxDef.has(tag)) {
+          const photo = p.type === 'r_photo';
+          this.luxDef.set(tag, { part: p, kind: photo ? 'photo' : 'pir', l: this.net.pinNet.get(`${p.id}:0`)!, n: this.net.pinNet.get(`${p.id}:1`)!, dark: photo || p.dark ? darkWindow(p) : null, hold: photo ? 0 : Math.max(100, p.preset ?? 30000) });
+        }
       } else if (p.type === 'r_tsw') {
         setKind(tag, 'tsw', p);
         if (!this.tswDef.has(tag)) this.tswDef.set(tag, { part: p, l: this.net.pinNet.get(`${p.id}:0`)!, n: this.net.pinNet.get(`${p.id}:1`)!, sched: tswSched(p) });
@@ -395,6 +409,10 @@ export class CircuitModel {
           const b = this.net.pinNet.get(`${p.id}:${j}`)!;
           if ((p.type === 'r_tc' || p.type === 'r_tk4') && k === 1) {
             this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: false, always: false, al: true });
+            return;
+          }
+          if (p.type === 'r_photo' || p.type === 'r_pir') {
+            this.conductors.push({ part: p, a, b, ia: i, ib: j, tag, nc: false, always: false, lux: true });
             return;
           }
           if (p.type === 'r_eocr' && k >= 3) {
@@ -607,6 +625,8 @@ export class CircuitSim {
   readonly timers = new Map<string, { coil: boolean; out: boolean; since: number }>();
   /** 타임 스위치: 다이얼이 가리키는 시각 (하루 안의 ms), 접점, 시계가 도는 중 (전원이 있을 때만 돈다) */
   readonly tsw = new Map<string, { dial: number; out: boolean; run: boolean }>();
+  /** 자동점멸기 · 인체감지 센서: 전원, 출력, (인체감지) 출력이 꺼질 시각 */
+  readonly lux = new Map<string, { run: boolean; out: boolean; offAt: number | null }>();
   /** 3단 셀렉터 자리: -1 왼쪽, 0 가운데, 1 오른쪽 */
   readonly sel = new Map<string, -1 | 0 | 1>();
   /** 카운터: 센 수, 출력, 입력 (CP · RST) 이 들어와 있나 */
@@ -692,6 +712,7 @@ export class CircuitSim {
     for (const v of m.vfdList) this.vfd.set(v.part.id, { pv: 0, since: 0, rate: 0, target: 0, dir: 0 });
     for (const tag of m.timerParts.keys()) this.timers.set(tag, { coil: false, out: false, since: 0 });
     for (const [tag, d] of m.tswDef) this.tsw.set(tag, { dial: this.clock0, out: schedOn(d.sched, this.clock0), run: false });
+    for (const tag of m.luxDef.keys()) this.lux.set(tag, { run: false, out: false, offAt: null });
     // 3단 셀렉터: 그림에 둔 자리 (pos0) 에서 시작
     for (const tag of m.sel3) {
       const p = m.mainPart.get(tag);
@@ -875,6 +896,12 @@ export class CircuitSim {
     const pw = !!this.powered.get(p.id);
     const trip = !!this.act.get(tag);
     return p.failSafe ? pw && !trip : pw && trip;
+  }
+
+  /** 자동점멸기 · 인체감지 센서: 지금 어두운가 (어두울 때만 쓰지 않는 인체감지 센서는 늘 그렇다고 본다) */
+  isDark(tag: string): boolean {
+    const d = this.m.luxDef.get(tag);
+    return !d?.dark || schedOn([d.dark], this.clock);
   }
 
   /** 전력량계 뒤에 지금 켜진 부하의 전력 합 (W, 정격으로) */
@@ -1232,6 +1259,7 @@ export class CircuitSim {
   conductorClosed(c: Conductor): boolean {
     if (c.sel !== undefined) return (this.sel.get(c.tag) ?? 0) === c.sel;
     if (c.al) return !!this.temps.get(c.tag)?.al;
+    if (c.lux) return !!this.lux.get(c.tag)?.out;
     if (c.eocr) {
       const on = this.eocrOut(c.part, c.tag);
       return c.eocr === 'a' ? on : !on;
@@ -1528,6 +1556,37 @@ export class CircuitSim {
       const out = schedOn(d.sched, st.dial);
       if (out !== st.out) {
         st.out = out;
+        return true;
+      }
+    }
+    // 자동점멸기: 전원이 있고 어둡거나 (설정한 어두운 시간) 손으로 가리면 L → LOAD.
+    // 인체감지 센서: 전원이 있고 감지하면 (어두울 때만이면 어두운 시간에) 켜고, 감지가 끝난 뒤 유지 시간이 지나면 끔 (다시 감지하면 처음부터)
+    for (const [tag, d] of this.m.luxDef) {
+      const st = this.lux.get(tag)!;
+      const run = powerBetween(this.netPole[d.l], this.netPole[d.n]);
+      if (run !== st.run) {
+        st.run = run;
+        return true;
+      }
+      const dark = this.isDark(tag);
+      const act = !!this.act.get(tag);
+      let want = st.out;
+      if (!run) {
+        want = false;
+        st.offAt = null;
+      } else if (d.kind === 'photo') want = dark || act;
+      else if (act && dark) {
+        want = true;
+        st.offAt = null;
+      } else if (st.out) {
+        if (st.offAt === null) st.offAt = this.t + d.hold;
+        if (this.t >= st.offAt - 1e-6) {
+          want = false;
+          st.offAt = null;
+        }
+      }
+      if (want !== st.out) {
+        st.out = want;
         return true;
       }
     }
@@ -1876,6 +1935,16 @@ export class CircuitSim {
       if (st.atPlus && st.target === 0) best = Math.min(best, this.t + Math.max(0, st.pos - (1 - SENSOR_BAND)) * time);
       if (st.atMinus && st.target === 1) best = Math.min(best, this.t + Math.max(0, SENSOR_BAND - st.pos) * time);
     }
+    // 자동점멸기 · 인체감지 센서: 어두워지는 · 밝아지는 시각, 유지 시간이 끝나는 시각
+    for (const [tag, d] of this.m.luxDef) {
+      const st = this.lux.get(tag)!;
+      if (st.offAt !== null) best = Math.min(best, Math.max(this.t, st.offAt));
+      if (!st.run || !d.dark) continue;
+      for (const b of d.dark) {
+        const dt = (b - this.clock + DAY) % DAY;
+        if (dt > 1e-3) best = Math.min(best, this.t + dt);
+      }
+    }
     // 타임 스위치: 다이얼이 다음 켜짐·꺼짐 시각에 닿을 때
     for (const [tag, st] of this.tsw) {
       if (!st.run) continue;
@@ -2004,6 +2073,14 @@ export class CircuitSim {
     // 인버터 출력 주파수 (아날로그, Hz)
     for (const v of m.vfdList) this.tracks.push({ key: `hz:${v.tag}`, tag: m.label(v.tag), kind: 'vfdHz', part: v.part, points: [], last: null });
     for (const [tag, k] of m.tagKind) {
+      const lux = m.luxDef.get(tag);
+      if (lux) {
+        // 자동점멸기는 어두움 (어두운 시간 · 가림), 인체감지는 감지 (조작) 와 출력
+        if (lux.kind === 'photo') add(`dk:${tag}`, tag, 'luxDark');
+        else add(`op:${tag}`, tag, 'operator');
+        add(`lx:${tag}`, tag, 'luxOut');
+        continue;
+      }
       if ((k === 'operator' || k === 'thr') && m.sel3.has(tag)) add(`sel:${tag}`, tag, 'selector');
       else if (k === 'operator' || k === 'thr') add(`op:${tag}`, tag, 'operator');
       else if (k === 'sensor') add(`sen:${tag}`, tag, 'sensor');
@@ -2088,6 +2165,10 @@ export class CircuitSim {
         return this.timers.get(tag)?.out ? 1 : 0;
       case 'tsw':
         return this.tsw.get(tag)?.out ? 1 : 0;
+      case 'luxDark':
+        return this.isDark(tag) || !!this.act.get(tag) ? 1 : 0;
+      case 'luxOut':
+        return this.lux.get(tag)?.out ? 1 : 0;
       case 'selector': {
         const v = this.sel.get(tag) ?? 0;
         return v < 0 ? 'L' : v > 0 ? 'R' : '0';
@@ -2266,7 +2347,7 @@ export function runScenario(c: Circuit, model: CircuitModel = new CircuitModel(c
   }
   const lastOp = events.length ? events[events.length - 1].t : 0;
   // 타임 스위치가 있으면 하루 단위로 (조작이 하루를 넘으면 그만큼 더)
-  const days = model.tswDef.size && fixed === null ? Math.max(1, Math.ceil(lastOp / DAY + 1e-9)) * DAY : null;
+  const days = (model.tswDef.size || [...model.luxDef.values()].some((d) => d.kind === 'photo')) && fixed === null ? Math.max(1, Math.ceil(lastOp / DAY + 1e-9)) * DAY : null;
   if (fixed !== null) sim.advanceTo(fixed);
   else if (days !== null) sim.advanceTo(days);
   else {

@@ -10,7 +10,7 @@ import { BODY_OHM, earthingOf, earthStudy, ZLOOP_TN, type EarthRow } from '../ci
 import { DEFAULT_PRICE, energyUse } from '../circuit/energy';
 import { contactNumbers, parseTerm, termChoices } from '../circuit/contacts';
 import { changeSocketLayout } from '../circuit/socket';
-import { busSize, circuitWires, pinPositions, POLE_SYSTEM, REAL, counterPreset, HMI_MAX, hmiTag, isPlcPart, isTempCtrl, isTempDevice, pidSetting, skLeakMa, skValues, tankSetting, tempSetting, vfdSetting, DEFAULT_SCHED, FOLLOWER, LAMP_PREFIX, lampColorName, nextTag, octalLayout, opActionLabel, palette, PARTS, partBox, partKindName, pos3Labels, PROX_TYPES, SOL_TYPES, tswSched, plcAddresses, plcBases, VALVES, type OctalLayout, type PaletteItem } from '../circuit/parts';
+import { busSize, circuitWires, darkWindow, pinPositions, POLE_SYSTEM, REAL, counterPreset, HMI_MAX, hmiTag, isPlcPart, isTempCtrl, isTempDevice, pidSetting, skLeakMa, skValues, tankSetting, tempSetting, vfdSetting, DEFAULT_SCHED, FOLLOWER, LAMP_PREFIX, lampColorName, nextTag, octalLayout, opActionLabel, palette, PARTS, partBox, partKindName, pos3Labels, PROX_TYPES, SOL_TYPES, tswSched, plcAddresses, plcBases, VALVES, type OctalLayout, type PaletteItem } from '../circuit/parts';
 import type { PlcDialect } from '../plc/types';
 import { dialectName } from '../plc/program';
 import { airDriven, CircuitModel, CircuitSim, normTag, runScenario, tagKey, type OpEvent, type ScenarioResult } from '../circuit/engine';
@@ -1261,6 +1261,7 @@ function PropsPane({
             </p>
           )}
           {p.type === 'r_tsw' && <SchedEditor p={p} set={set} />}
+          {(p.type === 'r_photo' || p.type === 'r_pir') && <LuxFields p={p} set={set} />}
           <RatingFields p={p} set={set} circuit={circuit} />
           {p.type === 'r_tb' && (
             <Field label={tr('극수', 'Poles')} wide hint={tr('번호마다 위·아래 나사가 이어져 있습니다', 'Top and bottom screws of each number are connected')}>
@@ -1996,6 +1997,40 @@ function longTime(ms: number): string {
 }
 
 /** 타임 스위치 설정: 켜지는 구간 (다이얼의 세그먼트처럼 15분 단위) */
+/** 자동점멸기 · 인체감지 센서: 유지 시간, 어두울 때만, 어두운 시간 (시뮬레이션의 해 지는 · 뜨는 시각) */
+function LuxFields({ p, set }: { p: Part; set: (patch: Partial<Part>) => void }) {
+  const [a, b] = darkWindow(p);
+  const pir = p.type === 'r_pir';
+  const change = (k: 0 | 1, v: string) => {
+    const t = parseClock(v);
+    if (t === null) return;
+    set({ sched: [k === 0 ? [t, b] : [a, t]] });
+  };
+  return (
+    <>
+      {pir && (
+        <>
+          <Field label={tr('유지 시간', 'Hold time')} hint={tr('마지막으로 감지한 뒤 켜 두는 시간 (다시 감지하면 처음부터)', 'How long the output stays on after the last motion (restarts on new motion)')}>
+            <TimeInput value={p.preset ?? 30000} onChange={(v) => v !== undefined && set({ preset: Math.max(100, v) })} />
+          </Field>
+          <Check checked={!!p.dark} onChange={(v) => set({ dark: v || undefined })} label={tr('어두울 때만 동작 (조도 센서)', 'Only when dark (light sensor)')} />
+        </>
+      )}
+      {(!pir || p.dark) && (
+        <Field label={tr('어두운 시간 (시뮬레이션)', 'Dark period (simulation)')} wide hint={tr('시뮬레이션은 회로의 시작 시각부터 시계를 돌려 이 시간 동안 어둡다고 봅니다. 시뮬레이션 중 센서를 누르면 손으로 가린 것 (자동점멸기) · 사람이 지나간 것 (인체감지)', 'The simulation clock decides when it is dark; click the sensor while simulating to cover it (twilight switch) or walk past (motion sensor)')}>
+          <div className="cc-sched-row">
+            <input type="time" className="input" step={900} value={formatClock(a)} onChange={(e) => change(0, e.target.value)} aria-label={tr('어두워지는 시각', 'Dusk')} />
+            <span className="muted">{tr('어두워짐 →', 'dusk →')}</span>
+            <input type="time" className="input" step={900} value={formatClock(b)} onChange={(e) => change(1, e.target.value)} aria-label={tr('밝아지는 시각', 'Dawn')} />
+            <span className="muted">{tr('밝아짐', 'dawn')}</span>
+          </div>
+        </Field>
+      )}
+      <p className="small muted">{tr('단자: L 전원 · N 공통 · LOAD 부하 (전등). 리드선 색은 제품마다 달라 기능 이름으로 적었습니다', 'Leads: L supply, N common, LOAD to the light (lead colours vary by maker)')}</p>
+    </>
+  );
+}
+
 function SchedEditor({ p, set }: { p: Part; set: (patch: Partial<Part>) => void }) {
   const sched = tswSched(p);
   const snap = (ms: number) => (Math.round(ms / (15 * MINUTE)) * 15 * MINUTE) % (24 * HOUR);

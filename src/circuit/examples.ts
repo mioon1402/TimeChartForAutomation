@@ -2083,6 +2083,82 @@ function kwhMeter(): Circuit {
   return c;
 }
 
+// ───────────────────── 가로등: 자동점멸기 + 타임 스위치 (자정 격등) ─────────────────────
+
+/**
+ * 가로등 4개: 자동점멸기 PC1 이 어두우면 (18:30 ~ 06:30) LOAD → MC1 코일 (전야등 EL1 · EL2) 과 타임 스위치 TS1 COM.
+ * TS1 은 16:00 ~ 24:00 에만 COM-NO 가 붙어 MC2 코일 (반야등 EL3 · EL4) 을 켠다 → 자정에 반을 끈다 (격등).
+ * 14:00 에 자동점멸기를 손으로 가려 점검 (10분)
+ */
+function streetPhoto(): Circuit {
+  const b = new Builder();
+  const H = 3600000;
+  const tL = b.part('r_term', 2, 0, '', { pole: 'L' });
+  const tN = b.part('r_term', 4, 0, '', { pole: 'N' });
+  const mcb = b.part('r_mcb2', 3, 7, 'MCB1', { name: tr('가로등', 'Street lights'), spec: 'AC 220V 20A', amps: 20 });
+  const pc = b.part('r_photo', 16, 8, 'PC1', { name: tr('자동점멸기', 'Twilight switch') });
+  const ts = b.part('r_tsw', 30, 9, 'TS1', { name: tr('자정 소등 (반야등)', 'Off at midnight (half)'), sched: [[16 * H, 0]] });
+  const mc1 = b.part('r_mc', 12, 26, 'MC1', { name: tr('전야등', 'All-night lights'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const mc2 = b.part('r_mc', 30, 26, 'MC2', { name: tr('반야등', 'Half-night lights'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const els = [0, 1, 2, 3].map((k) => b.part('r_light', 8 + 9 * k, 42, `EL${k + 1}`, { name: k < 2 ? tr(`전야등 ${k + 1}`, `All-night ${k + 1}`) : tr(`반야등 ${k - 1}`, `Half-night ${k - 1}`), watt: 150 }));
+  b.part('text', 0, -5, '', { text: tr('가로등: 자동점멸기 (어두우면) → 전야등 MC1, 자동점멸기 + 타임 스위치 (16~24시) → 반야등 MC2. 자정에 반만 끔 (격등)', 'Street lights: twilight switch → all-night MC1; twilight switch + time switch (16–24 h) → half-night MC2, off at midnight') });
+  routeNets(b, 'street-photo', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [tL, ''], [mcb, '1']);
+    net('blue', [tN, ''], [mcb, '3']);
+    net('brown', [mcb, '2'], [pc, 'L'], [ts, 'L'], [mc1, '1/L1'], [mc2, '1/L1']);
+    net('blue', [mcb, '4'], [pc, 'N'], [ts, 'N'], [mc1, 'A2'], [mc2, 'A2'], ...els.map((e): NetPin => [e, 'N']));
+    net('red', [pc, 'LOAD'], [mc1, 'A1'], [ts, 'COM']);
+    net('red', [ts, 'NO'], [mc2, 'A1']);
+    net('black', [mc1, '2/T1'], [els[0], 'L'], [els[1], 'L']);
+    net('black', [mc2, '2/T1'], [els[2], 'L'], [els[3], 'L']);
+    return nets;
+  });
+  b.op(2 * H, 'PC1', 'on', tr('14:00 손으로 가려 점검', '14:00 cover to test'));
+  b.op(10 * 60000, 'PC1', 'off', tr('가림 풂', 'Uncover'));
+  const c = b.done();
+  c.system = '1p2w';
+  c.clock = 12 * H;
+  return c;
+}
+
+// ───────────────────── 현관 센서등: 인체감지 센서 + 벽 스위치 ─────────────────────
+
+/**
+ * 현관 센서등: 인체감지 센서 PIR1 (어두울 때만, 유지 30초) LOAD → 전등 EL1. 벽 스위치 S1 을 나란히 달아 손으로도 켠다.
+ * 밤 21시: 5초에 사람이 지나가 (2초) 켜지고, 20초에 다시 (3초) 지나가 유지 시간이 처음부터 → 53초에 꺼짐. 60초에 벽 스위치로 켬, 70초에 끔
+ */
+function pirLight(): Circuit {
+  const b = new Builder();
+  const tL = b.part('r_term', 2, 0, '', { pole: 'L' });
+  const tN = b.part('r_term', 4, 0, '', { pole: 'N' });
+  const mcb = b.part('r_mcb2', 3, 7, 'MCB1', { name: tr('현관 전등', 'Porch light'), spec: 'AC 220V 16A', amps: 16 });
+  const pir = b.part('r_pir', 16, 8, 'PIR1', { name: tr('현관 센서', 'Porch sensor'), preset: 30000, dark: true });
+  const sw = b.part('r_sw', 26, 9, 'S1', { name: tr('벽 스위치', 'Wall switch') });
+  const el = b.part('r_light', 20, 22, 'EL1', { name: tr('현관등 20 W', 'Porch lamp 20 W'), watt: 20 });
+  b.part('text', 0, -5, '', { text: tr('현관 센서등: 인체감지 센서 (어두울 때만, 유지 30초) → 전등, 벽 스위치를 나란히 (손으로도 켬)', 'Porch light: motion sensor (dark only, 30 s hold) → lamp, with a wall switch in parallel') });
+  routeNets(b, 'pir-light', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [tL, ''], [mcb, '1']);
+    net('blue', [tN, ''], [mcb, '3']);
+    net('brown', [mcb, '2'], [pir, 'L'], [sw, '1']);
+    net('blue', [mcb, '4'], [pir, 'N'], [el, 'N']);
+    net('black', [pir, 'LOAD'], [sw, '2'], [el, 'L']);
+    return nets;
+  });
+  b.op(5000, 'PIR1', 'press', tr('사람 지나감', 'Someone walks past'), 2000);
+  b.op(15000, 'PIR1', 'press', tr('다시 지나감 (유지 시간이 처음부터)', 'Again (hold restarts)'), 3000);
+  b.op(40000, 'S1', 'on', tr('벽 스위치로 켬', 'Wall switch on'));
+  b.op(10000, 'S1', 'off', tr('벽 스위치 끔', 'Wall switch off'));
+  const c = b.done();
+  c.system = '1p2w';
+  c.clock = 21 * 3600000;
+  c.duration = 80000;
+  return c;
+}
+
 // ───────────────────── 계단 조명: 세 곳의 푸시버튼 + 임펄스 릴레이 ─────────────────────
 
 /**
@@ -2875,6 +2951,8 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'dc-motor-rev': 'panel',
   'eocr-motor': 'motor',
   'kwh-meter': 'home',
+  'street-photo': 'home',
+  'pir-light': 'home',
   'pid-learn': 'temp',
   'freezer-defrost': 'temp',
   'water-heater': 'temp',
@@ -2981,6 +3059,18 @@ export function circuitExamples(): CircuitExample[] {
       name: tr('단상 전력량계 + 분전반 (전력량 · 요금)', 'Single-phase kWh meter and panel (energy, bill)'),
       desc: tr('인입 → 전력량계 → 주 누전차단기 → 분기 3개. 히터 · 전등 · 전기 포트를 켜고 끈 만큼 kWh 가 오르고 (2.8 kWh), [해석] 탭에서 요금', 'Incoming → meter → main RCD → three branches; kWh rises as the heater, light and kettle run (2.8 kWh), bill in the Analysis tab'),
       build: kwhMeter,
+    },
+    {
+      id: 'street-photo',
+      name: tr('가로등: 자동점멸기 + 자정 격등 (타임 스위치)', 'Street lights: twilight switch + midnight half-off'),
+      desc: tr('자동점멸기가 어두우면 (18:30 ~ 06:30) 전야등 MC1, 타임 스위치 16~24시와 함께 반야등 MC2. 자정에 반만 끄고, 14시에 손으로 가려 점검', 'Twilight switch turns on the all-night group at dusk; the half-night group also needs the time switch (16–24 h); covered at 14:00 to test'),
+      build: streetPhoto,
+    },
+    {
+      id: 'pir-light',
+      name: tr('현관 센서등: 인체감지 센서 (유지 30초) + 벽 스위치', 'Porch light: motion sensor (30 s) + wall switch'),
+      desc: tr('사람이 지나가면 켜지고 마지막 감지 뒤 30초에 꺼짐 (다시 감지하면 처음부터), 어두울 때만. 벽 스위치를 나란히', 'On when someone walks past, off 30 s after the last motion (restarts), dark only; wall switch in parallel'),
+      build: pirLight,
     },
     {
       id: 'water-supply',

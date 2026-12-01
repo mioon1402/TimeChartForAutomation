@@ -228,6 +228,38 @@ export function partGuide(type: PartType): PartGuide | null {
         tr('시뮬레이션 중 EOCR 을 누르면 트립하고 다시 누르면 리셋합니다. N 모드는 조작 전원이 끊겨도 97-98 이 열려 기동이 안 됩니다 (무전압 해방). 조작 전원이 없으면 R 모드는 트립하지 못합니다.', 'Click the EOCR while simulating to trip it, again to reset. In N mode losing control power also opens 97-98, so the motor cannot start (no-volt release); in R mode it cannot trip without power.'),
         'eocr-motor',
       );
+    case 'r_photo':
+      return g(
+        tr('자동점멸기 (광센서) 입니다. 주위가 어두워지면 L → LOAD 를 붙여 가로등 · 간판 · 외등을 켜고, 밝아지면 끕니다.', 'A twilight switch (photocell): when it gets dark it connects L to LOAD to switch street, sign or outdoor lights on, and off again at dawn.'),
+        [
+          ['L', tr('전원 (차단기 뒤 L)', 'supply (L after the breaker)')],
+          ['N', tr('공통 (N)', 'common (N)')],
+          ['LOAD', tr('부하: 전등 L 로 (전등이 많으면 전자접촉기 코일로)', 'load: to the lamp L (or a contactor coil for many lamps)')],
+        ],
+        [
+          tr('L → 자동점멸기 L, N → 자동점멸기 N · 전등 N, 자동점멸기 LOAD → 전등 L', 'L → sensor L, N → sensor N and lamp N, sensor LOAD → lamp L'),
+          tr('전등이 많거나 용량이 크면 LOAD 로 전자접촉기 코일을 켜고 주접점으로 전등을 켭니다', 'For many or large lamps switch a contactor coil from LOAD'),
+          tr('리드선 색은 제품마다 다르니 본체의 결선도를 확인하세요. 수광창은 북쪽 · 다른 불빛을 받지 않는 곳으로', 'Lead colours vary by maker: check the label. Point the window north, away from other lights'),
+        ],
+        tr('시뮬레이션은 하루를 돌려 [속성] 의 어두운 시간 (기본 18:30 ~ 06:30) 동안 켭니다. 시뮬레이션 중 센서를 누르면 손으로 가린 것 (낮에 점검할 때) 이라 켜집니다. 타임차트에 어두움 · 출력이 나옵니다.', 'The simulation runs a whole day and switches on during the dark period in Properties (18:30–06:30 by default). Click it while simulating to cover it with your hand (daytime test). The chart shows dark and output.'),
+        'street-photo',
+      );
+    case 'r_pir':
+      return g(
+        tr('인체감지 센서 스위치 (천장형 · 센서등) 입니다. 사람이 움직이면 L → LOAD 를 붙이고, 마지막으로 감지한 뒤 유지 시간 (기본 30초) 이 지나면 끕니다. 그사이 다시 감지하면 처음부터 셉니다.', 'A motion sensor switch (ceiling PIR): motion connects L to LOAD, and it switches off once the hold time (30 s by default) has passed since the last motion; new motion restarts the time.'),
+        [
+          ['L', tr('전원 (L)', 'supply (L)')],
+          ['N', tr('공통 (N)', 'common (N)')],
+          ['LOAD', tr('부하: 전등 L 로', 'load: to the lamp L')],
+        ],
+        [
+          tr('L → 센서 L, N → 센서 N · 전등 N, 센서 LOAD → 전등 L', 'L → sensor L, N → sensor N and lamp N, sensor LOAD → lamp L'),
+          tr('[속성] 에서 유지 시간과 어두울 때만 동작 (조도) 을 정합니다', 'Set the hold time and dark-only option in Properties'),
+          tr('벽 스위치를 나란히 달면 (L → 스위치 → 전등 L) 손으로도 켤 수 있습니다', 'A wall switch in parallel (L → switch → lamp L) lets you switch it on by hand'),
+        ],
+        tr('시뮬레이션 중 센서를 누르는 동안이 사람이 움직이는 것 (감지) 입니다. 조작 순서의 [사람 지나감] 에서 누르는 시간이 사람이 머무는 시간입니다. 타임차트에 감지 · 출력이 나옵니다.', 'While simulating, holding the sensor is motion; in the sequence the press time is how long someone stays. The chart shows motion and output.'),
+        'pir-light',
+      );
     case 'r_kwh':
       return g(
         tr('전력량계 (단상 2선식) 입니다. 전원과 분전반 사이에 넣으면 뒤에 이어진 부하가 쓴 전력량 (kWh) 을 셉니다.', 'A single-phase kWh meter: placed between the supply and the panel, it counts the energy used by everything after it.'),

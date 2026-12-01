@@ -1,5 +1,5 @@
 import type { Part, WireColor } from '../circuit/types';
-import { BUS_PHASES, busSize, counterPreset, hmiCells, LAMP_HEX, plcAddresses, solAc, MY_COLS, OCTAL_ROWS, octalLayout, panelSize, pos3Labels, schedOn, stripSize, tbSize, pidSetting, skValues, tankSetting, tempSetting, vfdSetting, timerText, tswSched } from '../circuit/parts';
+import { BUS_PHASES, busSize, counterPreset, darkWindow, hmiCells, LAMP_HEX, plcAddresses, solAc, MY_COLS, OCTAL_ROWS, octalLayout, panelSize, pos3Labels, schedOn, stripSize, tbSize, pidSetting, skValues, tankSetting, tempSetting, vfdSetting, timerText, tswSched } from '../circuit/parts';
 import { loadRating } from '../circuit/power';
 import { formatClock, formatTime } from '../model/format';
 import { POLE_WIRE } from '../circuit/wires';
@@ -1537,6 +1537,69 @@ export function KwhGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
       ))}
       <Label x={68} y={-80} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
       <SideNotes x={68} lines={[p.name]} c={c} />
+    </g>
+  );
+}
+
+/** 아래로 나온 리드선 세 가닥 (L · N · LOAD) */
+function Leads3({ y0, c }: { y0: number; c: CircuitColors }) {
+  return (
+    <>
+      {[
+        [-40, 'L'],
+        [0, 'N'],
+        [40, 'LOAD'],
+      ].map(([x, t]) => (
+        <g key={t as string}>
+          <path d={`M${(x as number) * 0.3},${y0} L${x},${y0 + 18} V60`} stroke="#64748b" strokeWidth={3.6} fill="none" />
+          <path d={`M${(x as number) * 0.3},${y0} L${x},${y0 + 18} V60`} stroke="#e5e7eb" strokeWidth={2} fill="none" />
+          <Label x={(x as number) + (x === 40 ? -2 : 8)} y={50} text={t as string} anchor={x === 40 ? 'end' : 'start'} size={7} weight={800} fill={c.muted} />
+        </g>
+      ))}
+    </>
+  );
+}
+
+/** 자동점멸기 (광센서): 둥근 몸통 위 수광창, 해 · 달 표시, 출력 램프 */
+export function PhotoGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const v = st.lux;
+  const dark = v ? v.dark || v.act : false;
+  return (
+    <g>
+      <Leads3 y0={16} c={c} />
+      <rect x={-26} y={-30} width={52} height={48} rx={8} fill="#f1f5f9" stroke="#94a3b8" />
+      <path d="M-22,-30 A22,22 0 0 1 22,-30 Z" fill={dark ? '#1e3a8a' : '#fde68a'} stroke="#94a3b8" />
+      {dark ? <path d="M4,-48 a9,9 0 1 0 6,14 a7,7 0 1 1 -6,-14 Z" fill="#e0e7ff" /> : <circle cx={0} cy={-40} r={6} fill="#f59e0b" />}
+      {v?.act && <Label x={0} y={-56} text={tr('가림', 'covered')} size={8} weight={800} fill="#2563eb" />}
+      <circle cx={0} cy={-6} r={5} fill={v?.out ? '#ef4444' : '#cbd5e1'} stroke="#64748b" strokeWidth={0.8} />
+      <Label x={0} y={10} text={v?.out ? 'ON' : 'OFF'} size={7.5} weight={800} fill={v?.out ? '#dc2626' : '#64748b'} />
+      <Label x={32} y={-40} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes x={32} lines={[p.name, (() => { const [a, b] = darkWindow(p); return tr(`어두움 ${formatClock(a)}~${formatClock(b)}`, `dark ${formatClock(a)}–${formatClock(b)}`); })(), v && !v.run ? tr('전원 없음', 'no power') : '']} c={c} />
+    </g>
+  );
+}
+
+/** 인체감지 센서 (천장형): 프레넬 렌즈 돔, 감지 LED, 남은 유지 시간 */
+export function PirGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColors }) {
+  const v = st.lux;
+  return (
+    <g>
+      <Leads3 y0={14} c={c} />
+      <rect x={-48} y={0} width={96} height={16} rx={4} fill="#f8fafc" stroke="#94a3b8" />
+      <path d="M-34,0 A34,34 0 0 1 34,0 Z" fill="#f1f5f9" stroke="#94a3b8" />
+      {[-24, -12, 0, 12, 24].map((x) => (
+        <path key={x} d={`M${x},0 Q${x * 0.6},-24 0,-32`} stroke="#cbd5e1" fill="none" />
+      ))}
+      <circle cx={0} cy={-14} r={4} fill={v?.act ? '#ef4444' : '#e2e8f0'} stroke="#94a3b8" strokeWidth={0.8} />
+      <circle cx={-36} cy={8} r={3.5} fill={v?.out ? '#ef4444' : '#cbd5e1'} />
+      <Label x={-28} y={11} text={v?.out ? 'ON' : 'OFF'} anchor="start" size={7} weight={800} fill={v?.out ? '#dc2626' : '#64748b'} />
+      {v?.act && <Label x={0} y={-40} text={tr('감지', 'motion')} size={8} weight={800} fill="#dc2626" />}
+      <Label x={54} y={-24} text={p.tag} anchor="start" size={11} weight={800} fill={c.ink} />
+      <SideNotes
+        x={54}
+        lines={[p.name, tr(`유지 ${formatTime(Math.max(100, p.preset ?? 30000), 's')}`, `hold ${formatTime(Math.max(100, p.preset ?? 30000), 's')}`), p.dark ? (() => { const [a, b] = darkWindow(p); return tr(`어두울 때만 (${formatClock(a)}~${formatClock(b)})`, `dark only (${formatClock(a)}–${formatClock(b)})`); })() : '', v && !v.run ? tr('전원 없음', 'no power') : '']}
+        c={c}
+      />
     </g>
   );
 }
