@@ -1,5 +1,5 @@
 import type { Circuit, Part, PartType } from './types';
-import { CONTACT_A, CONTACT_B, compareTags, counterPreset, darkWindow, isPlcPart, isTempDevice, pidSetting, pos3Labels, skValues, tankSetting, vfdSetting, tempSetting, timerText, lampColorName, OPERATOR, partKindName, partPins, PARTS, plcAddresses, REAL, tbSize, tswSched, VALVES, busSize, BUS_CELL_M } from './parts';
+import { CONTACT_A, CONTACT_B, compareTags, counterPreset, ctrSetting, darkWindow, isPlcPart, isTempDevice, pidSetting, pos3Labels, skValues, tankSetting, vfdSetting, tempSetting, timerText, lampColorName, OPERATOR, partKindName, partPins, PARTS, plcAddresses, REAL, tbSize, tswSched, VALVES, busSize, BUS_CELL_M } from './parts';
 import { airDriven, CircuitModel, normTag, tagKey } from './engine';
 import { isContactor } from './chart';
 import { formatClock, formatTime } from '../model/format';
@@ -86,6 +86,7 @@ const CAT_ORDER: Partial<Record<PartType, number>> = {
   r_eocr: 2,
   r_kwh: 0,
   r_photo: 5,
+  r_ctr: 1,
   r_pir: 5,
   r_flr: 4,
   r_tank: 7,
@@ -272,6 +273,10 @@ function kindAndSpec(c: Circuit, tag: string, p: Part, a: number, b: number, mai
       return { kind: tr('전자식 과전류 계전기 (EOCR)', 'Electronic overcurrent relay (EOCR)'), spec: [p.spec?.trim() || tr('관통형, 조작 전원 AC/DC 24-240V', 'through-hole, control AC/DC 24-240V'), p.amps ? tr(`설정 ${p.amps}A`, `set ${p.amps}A`) : '', p.failSafe ? tr('N 모드 (Fail-safe)', 'N mode (fail-safe)') : tr('R 모드', 'R mode'), tr('출력 95-96 · 97-98', 'outputs 95-96, 97-98')].filter(Boolean).join(', ') };
     case 'r_kwh':
       return { kind: tr('전력량계 (단상 2선식)', 'kWh meter (single-phase 2-wire)'), spec: p.spec?.trim() || '220V 5(60)A' };
+    case 'r_ctr': {
+      const s = ctrSetting(p);
+      return { kind: tr('제어용 변압기 (단상 복권)', 'Control transformer (1-phase, isolating)'), spec: p.spec?.trim() || `${s.v1}/${s.v2}V ${s.va}VA` };
+    }
     case 'r_photo': {
       const [a, b] = darkWindow(p);
       return { kind: tr('자동점멸기 (광센서)', 'Twilight switch (photocell)'), spec: [p.spec?.trim() || tr('AC 220V, 3선식', 'AC 220V, 3-wire'), tr(`어두움 ${formatClock(a)}~${formatClock(b)} (시뮬레이션)`, `dark ${formatClock(a)}–${formatClock(b)} (simulation)`)].join(', ') };

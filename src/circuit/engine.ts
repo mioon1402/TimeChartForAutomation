@@ -280,6 +280,8 @@ export class CircuitModel {
   readonly smpsList: { part: Part; inL: number; inN: number; outP: number; outM: number }[] = [];
   /** 3상 변압기: 1차 (H1 H2 H3) 에 특고압 세 상이 다 닿으면 2차 (X1 X2 X3 = L1 L2 L3, X0 = N) 가 전원이 된다 */
   readonly trList: { part: Part; h: number[]; x: number[]; x0: number }[] = [];
+  /** 제어용 변압기: 1차 H1 · H2, 2차 X1 · X2 넷 */
+  readonly ctrList: { part: Part; h: [number, number]; x: [number, number] }[] = [];
   /** 인버터: 전원 R S T, 출력 U V W, 입력 STF STR RH RM RL 과 공통 SD (단자 넷) */
   readonly vfdList: { part: Part; tag: string; rst: number[]; uvw: number[]; ins: number[]; sd: number; ana: [number, number, number] }[] = [];
   /** 임펄스 (래칭) 릴레이 기호: 코일 펄스마다 접점이 바뀌어 유지된다 */
@@ -430,6 +432,10 @@ export class CircuitModel {
       if (p.type === 'r_tr3') {
         const pn = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
         this.trList.push({ part: p, h: [pn(0), pn(1), pn(2)], x: [pn(3), pn(4), pn(5)], x0: pn(6) });
+      }
+      if (p.type === 'r_ctr') {
+        const pn = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
+        this.ctrList.push({ part: p, h: [pn(0), pn(1)], x: [pn(2), pn(3)] });
       }
       if (p.type === 'r_tower') {
         const pn = (i: number) => this.net.pinNet.get(`${p.id}:${i}`)!;
@@ -665,6 +671,8 @@ export class CircuitSim {
   readonly kwh = new Map<string, number>();
   readonly openPhase = new Set<string>();
   shorted = false;
+  /** 제어용 변압기 2차 X2 가 PE 와 이어져 있다 (2차 접지) */
+  x2Earthed = false;
   readonly plcIn = new Map<string, boolean[]>();
   readonly plcOut = new Map<string, boolean[]>();
   /** 3선식 센서·SMPS 에 전원이 들어와 있는가 */
@@ -1212,7 +1220,7 @@ export class CircuitSim {
     let tripped = false;
     for (const [tag, rf] of this.faults) {
       const d = this.m.faultDev.get(tag)!;
-      const earthed = d.pe === null ? !REAL.has(d.part.type) : this.netPole[d.pe] === 'PE';
+      const earthed = d.pe === null ? !REAL.has(d.part.type) : this.netPole[d.pe] === 'PE' || (this.x2Earthed && this.netPole[d.pe] === 'X2');
       // 전압이 걸린 충전부에서 전원 쪽으로 (지금 닫힌 접점만)
       const live = d.live.filter((n) => {
         const p = this.netPole[n];
@@ -1294,6 +1302,11 @@ export class CircuitSim {
       ['L1', 'L2', 'L3'].forEach((id, k) => poleLive(this.m.circuit, id) && sources.push({ net: t.x[k], id }));
       if (poleLive(this.m.circuit, 'N')) sources.push({ net: t.x0, id: 'N' });
     }
+    // 제어용 변압기: 1차에 전압이 걸리면 2차 X1 · X2 가 따로인 계통의 전원
+    for (const t of this.m.ctrList) {
+      if (!this.powered.get(t.part.id)) continue;
+      sources.push({ net: t.x[0], id: 'X1' }, { net: t.x[1], id: 'X2' });
+    }
     // 인버터가 돌고 있으면 출력 U V W 가 3상 (역회전은 V · W 가 바뀜). 입력이 단상이어도 출력은 3상
     for (const v of this.m.vfdList) {
       const st = this.vfd.get(v.part.id)!;
@@ -1335,8 +1348,15 @@ export class CircuitSim {
       poles.set(r, set);
     }
     this.shorted = false;
+    this.x2Earthed = false;
     const groupPole = new Map<number, string>();
     for (const [r, set] of poles) {
+      // 제어용 변압기 2차 한쪽 (X2) 접지: PE 와 이어도 단락이 아니다 (그 묶음은 X2, 외함 접지로도 본다)
+      if (set.size === 2 && set.has('X2') && set.has('PE')) {
+        groupPole.set(r, 'X2');
+        this.x2Earthed = true;
+        continue;
+      }
       if (set.size > 1) {
         groupPole.set(r, 'short');
         this.shorted = true;
@@ -1654,6 +1674,14 @@ export class CircuitSim {
       const want = this.energized.has(p.id);
       if (want !== (this.powered.get(p.id) ?? false)) {
         this.powered.set(p.id, want);
+        return true;
+      }
+    }
+    // 제어용 변압기: 1차 H1 · H2 에 같은 계통의 서로 다른 두 극 (L-L · L-N)
+    for (const t of this.m.ctrList) {
+      const want = powerBetween(this.netPole[t.h[0]], this.netPole[t.h[1]]);
+      if (want !== (this.powered.get(t.part.id) ?? false)) {
+        this.powered.set(t.part.id, want);
         return true;
       }
     }

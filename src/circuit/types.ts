@@ -72,6 +72,7 @@ export type PartType =
   | 'r_soft' // 소프트 스타터: 주접점 1 3 5 → 2 4 6, 운전 신호 A1 · A2, 기동 완료 (TOR) 13-14
   | 'r_pot' // 볼륨 (가변 저항, 인버터 속도 설정): 1 · 2 (와이퍼) · 3
   | 'r_eocr' // 전자식 과전류 계전기 (EOCR-SS 꼴): 관통 L1 L2 L3 → T1 T2 T3, 조작 전원 A1 · A2, 출력 95-96 · 97-98 (R · N 모드)
+  | 'r_ctr' // 제어용 변압기 (단상 복권): 1차 H1 · H2, 2차 X1 · X2 (1차와 절연된 따로인 계통), 외함 PE
   | 'r_photo' // 자동점멸기 (광센서, 3선식): L 전원 · N 공통 · LOAD 부하. 어두우면 (어두운 시간 · 손으로 가림) L → LOAD
   | 'r_pir' // 인체감지 센서 스위치 (3선식): L · N · LOAD. 감지하면 L → LOAD, 마지막 감지 뒤 유지 시간 (preset) 만큼, dark 면 어두울 때만
   | 'r_kwh' // 전력량계 (단상 2선식): 전원측 1S · 3S → 부하측 1L · 3L, 뒤에 이어진 부하의 전력량 (kWh) 을 센다
@@ -217,6 +218,9 @@ export interface Part {
   sock?: 'pf' | 'pfr';
   /** 변압기: 용량 (kVA), %임피던스, X/R. 한전 수전점 · 변압기 1차: 전압 (kV) */
   kva?: number;
+  /** 제어용 변압기: 1차 · 2차 정격 전압 (V) */
+  v1?: number;
+  v2?: number;
   z?: number;
   xr?: number;
   kv?: number;

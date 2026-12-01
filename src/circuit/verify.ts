@@ -1,8 +1,8 @@
 import type { Circuit, Part, PartType, WireColor } from './types';
-import { circuitWires, hmiTag, rtdInputPins, skLeakMa, tankSetting, partKindName, partPins, pinPositions, PARTS, POLE_SYSTEM, REAL, RPLC, solAc } from './parts';
+import { circuitWires, ctrSetting, hmiTag, isAcPole, rtdInputPins, skLeakMa, tankSetting, partKindName, partPins, pinPositions, PARTS, POLE_SYSTEM, REAL, RPLC, solAc } from './parts';
 import { onWireInterior } from './netlist';
 import type { CircuitModel } from './engine';
-import { nominalVolt, poleLive, systemVolts } from './supply';
+import { ctrPhasors, nominalVolt, poleLive, systemVolts } from './supply';
 import { POLE_WIRE } from './wires';
 import { earthStudy } from './earth';
 import { tr } from '../i18n';
@@ -111,6 +111,8 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
     ['L1', 'L2', 'L3'].forEach((id, k) => poleLive(c, id) && sources.push({ net: t.x[k], id, real: false, derived: true }));
     if (poleLive(c, 'N')) sources.push({ net: t.x0, id: 'N', real: false, derived: true });
   }
+  // 제어용 변압기 2차 X1 · X2 (1차와 절연된 계통)
+  for (const t of model.ctrList) sources.push({ net: t.x[0], id: 'X1', real: false, derived: true }, { net: t.x[1], id: 'X2', real: false, derived: true });
   const polesOf = (g: Groups) => {
     const m = new Map<number, Set<string>>();
     for (const s of sources) m.set(g.find(s.net), (m.get(g.find(s.net)) ?? new Set()).add(s.id));
@@ -133,12 +135,14 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
   const label = (p: Part, i: number) => partPins(p)[i]?.label || String(i + 1);
   const wired = (x: number) => net.pinCount[x] > 1 || net.hasWire[x];
   const sys = systemVolts(c);
+  const phasor = { ...sys.phasor, ...ctrPhasors(c) };
   const volt = (a: string, b: string): number => {
-    const [pa, pb] = [sys.phasor[a], sys.phasor[b]];
+    const [pa, pb] = [phasor[a], phasor[b]];
     return pa && pb ? Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) : 0;
   };
-  const neutral = (id: string) => id === 'N' || id === '0V';
-  const live = (id: string) => POLE_SYSTEM[id] === 'ac' || POLE_SYSTEM[id] === 'dc';
+  const neutral = (id: string) => id === 'N' || id === '0V' || id === 'X2';
+  const live = (id: string) => POLE_SYSTEM[id] === 'ac' || POLE_SYSTEM[id] === 'dc' || POLE_SYSTEM[id] === 'ctl';
+  const sysName = (id: string) => (POLE_SYSTEM[id] === 'dc' ? tr('직류', 'DC') : POLE_SYSTEM[id] === 'ctl' ? tr('제어용 변압기 2차', 'control transformer secondary') : tr('교류', 'AC'));
   /** 두 단자에 걸릴 수 있는 전원 극의 짝 (같은 계통, 서로 다른 극). 중성선이 낀 짝을 먼저 */
   const pair = (A: Set<string>, B: Set<string>): [string, string] | null => {
     let best: [string, string] | null = null;
@@ -159,6 +163,8 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
     for (const s of sources) groups.set(feed.find(s.net), (groups.get(feed.find(s.net)) ?? new Set()).add(s.id));
     for (const [g, ids] of groups) {
       if (ids.size < 2) continue;
+      // 제어용 변압기 2차 한쪽 (X2) 접지는 단락이 아니다
+      if (ids.size === 2 && ids.has('X2') && ids.has('PE')) continue;
       const wires = c.wires.filter((w) => net.wireNet.get(w.id) !== undefined && feed.find(net.wireNet.get(w.id)!) === g).map((w) => w.id);
       const list = [...ids].join(' · ');
       out.push({ level: 'error', msg: tr(`단락: ${list} 이(가) 부하 없이 선 (차단기 · 퓨즈) 으로만 이어져 있습니다. 전원을 넣으면 차단기가 떨어집니다`, `Short circuit: ${list} are joined by wires (through breakers or fuses) with no load between`), partIds: [], wireIds: wires });
@@ -198,8 +204,8 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
         const [b] = [...B].filter(live);
         msg =
           POLE_SYSTEM[a] !== POLE_SYSTEM[b]
-            ? tr(`${name(p)}: 한쪽은 ${POLE_SYSTEM[a] === 'ac' ? '교류' : '직류'} (${a}), 다른 쪽은 ${POLE_SYSTEM[b] === 'ac' ? '교류' : '직류'} (${b}) 에 이어져 있습니다. 교류와 직류가 섞였습니다`, `${name(p)}: one side is on ${a}, the other on ${b} (AC and DC mixed)`)
-            : tr(`${name(p)}: 두 단자가 모두 ${a} 쪽에만 이어져 있습니다. 반대 극 (${POLE_SYSTEM[a] === 'dc' ? (a === '0V' ? '+24V' : '0V') : 'N'}) 으로 가는 선이 없습니다`, `${name(p)}: both terminals only reach ${a}; nothing returns to the other pole`);
+            ? tr(`${name(p)}: 한쪽은 ${sysName(a)} (${a}), 다른 쪽은 ${sysName(b)} (${b}) 에 이어져 있습니다. ${POLE_SYSTEM[a] === 'ctl' || POLE_SYSTEM[b] === 'ctl' ? '서로 다른 (절연된) 전원이 섞였습니다' : '교류와 직류가 섞였습니다'}`, `${name(p)}: one side is on ${a} (${sysName(a)}), the other on ${b} (${sysName(b)}): different supplies mixed`)
+            : tr(`${name(p)}: 두 단자가 모두 ${a} 쪽에만 이어져 있습니다. 반대 극 (${POLE_SYSTEM[a] === 'dc' ? (a === '0V' ? '+24V' : '0V') : POLE_SYSTEM[a] === 'ctl' ? (a === 'X2' ? 'X1' : 'X2') : 'N'}) 으로 가는 선이 없습니다`, `${name(p)}: both terminals only reach ${a}; nothing returns to the other pole`);
       }
       out.push({ level: 'error', msg, partIds: [p.id] });
       continue;
@@ -218,13 +224,38 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
     if (realCircuit && kind === 'ac') {
       const direct = nets.map((x) => feedPoles(x));
       for (const k of [0, 1]) {
-        const hot = [...direct[k]].some((id) => id === 'L1' || id === 'L2' || id === 'L3');
-        if (hot && !direct[1 - k].has('N') && allPoles(nets[1 - k]).has('N') && ![...direct[1 - k]].some(live)) {
+        const hot = [...direct[k]].find((id) => id === 'L1' || id === 'L2' || id === 'L3' || id === 'X1');
+        const nId = hot === 'X1' ? 'X2' : 'N';
+        if (hot && !direct[1 - k].has(nId) && allPoles(nets[1 - k]).has(nId) && ![...direct[1 - k]].some(live)) {
           out.push({ level: 'warn', msg: tr(`${name(p)}: ${label(p, idx[k])} 단자가 상 (L) 에 바로 물려 있고 접점이 N 쪽에 있습니다. 꺼져 있어도 기기에 전압이 남습니다 → 접점은 L 쪽에 두고 N 은 바로 잇습니다`, `${name(p)}: the line is wired straight to ${label(p, idx[k])} and the switching is on the neutral side; switch the line instead`), partIds: [p.id] });
           break;
         }
       }
     }
+  }
+
+  // ── 제어용 변압기: 1차에 걸리는 전압이 1차 정격과 맞는가, 2차 전압이 서로 다른 변압기
+  {
+    const v2s = new Set<number>();
+    for (const t of model.ctrList) {
+      const p = t.part;
+      const s = ctrSetting(p);
+      v2s.add(s.v2);
+      if (!t.h.some(wired)) continue;
+      const got = pair(allPoles(t.h[0]), allPoles(t.h[1]));
+      if (!got) {
+        out.push({ level: 'error', msg: tr(`${name(p)}: 1차 H1 · H2 가 전원 두 극 사이에 이어지지 않아 2차에 전압이 나오지 않습니다`, `${name(p)}: primary H1, H2 are not across the supply, so the secondary is dead`), partIds: [p.id] });
+        continue;
+      }
+      if (POLE_SYSTEM[got[0]] === 'dc') {
+        out.push({ level: 'error', msg: tr(`${name(p)}: 1차가 직류에 이어져 있습니다. 변압기는 교류에서만 동작합니다 (직류를 넣으면 코일이 탑니다)`, `${name(p)}: primary on DC; a transformer only works on AC`), partIds: [p.id] });
+        continue;
+      }
+      const v = volt(got[0], got[1]);
+      if (v > 0 && (v > s.v1 * 1.1 || v < s.v1 * 0.9))
+        out.push({ level: 'error', msg: tr(`${name(p)}: 1차 정격 ${s.v1}V 인데 AC ${nominalVolt(v)}V 에 이어져 있습니다 → 2차가 ${Math.round((s.v2 * v) / s.v1)}V 로 나옵니다. 1차 탭 (속성의 1차 전압) 을 맞춥니다`, `${name(p)}: primary rated ${s.v1} V but fed ${nominalVolt(v)} V, so the secondary gives ${Math.round((s.v2 * v) / s.v1)} V; pick the matching primary tap`), partIds: [p.id] });
+    }
+    if (v2s.size > 1) out.push({ level: 'warn', msg: tr(`제어용 변압기들의 2차 전압이 서로 다릅니다 (${[...v2s].join(' · ')}V). 검사 · 해석은 처음 변압기의 2차 전압 하나로 봅니다`, `Control transformers have different secondary voltages (${[...v2s].join(', ')} V); checks use the first one`), partIds: model.ctrList.map((t) => t.part.id) });
   }
 
   // ── 3) 센서 · SMPS 전원
@@ -253,7 +284,7 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
       }
       if (!p.ac && ((B.has('+24V') && !A.has('+24V')) || (A.has('0V') && !B.has('0V'))))
         out.push({ level: 'error', msg: tr(`${name(p)}: 극성이 반대입니다. 직류 2선식 센서는 갈색이 + 쪽, 파랑이 0V 쪽입니다 (거꾸로면 켜지지 않습니다)`, `${name(p)}: reversed polarity; on a DC 2-wire sensor brown goes to the + side and blue to the 0 V side`), partIds: [p.id] });
-      const sys = new Set([...seriesPoles(bn), ...seriesPoles(bu)].filter(live).map((id) => POLE_SYSTEM[id]));
+      const sys = new Set([...seriesPoles(bn), ...seriesPoles(bu)].filter(live).map((id) => (POLE_SYSTEM[id] === 'ctl' ? 'ac' : POLE_SYSTEM[id])));
       if (!p.ac && sys.has('ac') && !sys.has('dc')) out.push({ level: 'error', msg: tr(`${name(p)}: 직류용 (DC 12-24V) 2선식 센서가 교류 회로에 있습니다. 속성에서 AC 용으로 바꾸거나 직류 회로에 잇습니다`, `${name(p)}: a DC 2-wire sensor in an AC circuit`), partIds: [p.id] });
       if (p.ac && sys.has('dc') && !sys.has('ac')) out.push({ level: 'error', msg: tr(`${name(p)}: 교류용 (AC 100-240V) 2선식 센서가 직류 회로에 있습니다. 속성에서 DC 용으로 바꿉니다`, `${name(p)}: an AC 2-wire sensor in a DC circuit`), partIds: [p.id] });
     } else if (p.type === 'r_sol' && p.conn !== 'din' && !solAc(p)) {
@@ -338,7 +369,7 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
       const [k, a] = [pinNet(p, 0), pinNet(p, 1)];
       if (![k, a].every(wired)) continue;
       const [K, A] = [allPoles(k), allPoles(a)];
-      if ([...K, ...A].some((id) => POLE_SYSTEM[id] === 'ac')) {
+      if ([...K, ...A].some(isAcPole)) {
         out.push({ level: 'error', msg: tr(`${name(p)}: 교류 회로에 달려 있습니다. 다이오드는 반 주기마다 전류를 그대로 흘려 코일이 동작하지 않거나 단락됩니다. 교류 코일의 서지는 스파크 킬러 (CR) · 바리스터로 흡수합니다`, `${name(p)}: in an AC circuit; a diode conducts every half cycle. Use an RC snubber or varistor on AC coils`), partIds: [p.id] });
         continue;
       }
@@ -462,6 +493,13 @@ export function verifyWiring(c: Circuit, model: CircuitModel): WiringIssue[] {
         const names = parts.slice(0, 4).map(name).join(' · ') + (parts.length > 4 ? ' …' : '');
         out.push({ level: 'warn', msg: tr(`전원 ${s.id} 이 차단기 · 퓨즈를 거치지 않고 ${names} 에 바로 이어져 있습니다. 전원 바로 아래에 차단기를 두세요`, `Supply ${s.id} reaches ${names} without a breaker or fuse`), partIds: parts.map((p) => p.id) });
       }
+      // 제어용 변압기 2차 X1: 퓨즈 · 차단기를 거쳐 조작 회로로
+      for (const t of model.ctrList) {
+        const parts = (pinsOf.get(bare.find(t.x[0])) ?? []).filter((p) => p.id !== t.part.id);
+        if (!parts.length) continue;
+        const names = parts.slice(0, 4).map(name).join(' · ') + (parts.length > 4 ? ' …' : '');
+        out.push({ level: 'warn', msg: tr(`${name(t.part)}: 2차 X1 이 퓨즈 · 차단기 없이 ${names} 에 바로 이어져 있습니다. 2차에도 퓨즈 (보통 2~5 A) 를 넣습니다`, `${name(t.part)}: secondary X1 reaches ${names} without a fuse; fuse the secondary too`), partIds: [t.part.id, ...parts.map((p) => p.id)] });
+      }
     }
 
     // ── 7) 접지 (PE · FG) 단자
@@ -534,7 +572,7 @@ function plcChecks(
 ): WiringIssue[] {
   const out: WiringIssue[] = [];
   const { allPoles, bare, sources, wired, name, pinNet } = h;
-  const ac = (x: number) => [...allPoles(x)].filter((id) => POLE_SYSTEM[id] === 'ac');
+  const ac = (x: number) => [...allPoles(x)].filter(isAcPole);
   // 출력에서 부하까지: PLC 출력 접점은 빼고 다른 접점 · 선 · 단자대를 따라가되, 전원이 직접 닿은 넷에서는 멈춘다
   const adj = new Map<number, number[]>();
   for (const k of model.conductors) {

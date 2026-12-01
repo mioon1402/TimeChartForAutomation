@@ -6,7 +6,7 @@ import type { CircuitModel } from './engine';
 type Pt = [number, number];
 
 /** 전원 극의 표준 전선 색 (KS C IEC 60445: L1 갈색, L2 검정, L3 회색, N 파랑, PE 녹황) */
-export const POLE_WIRE: Record<string, WireColor> = { L1: 'brown', L2: 'black', L3: 'grey', N: 'blue', PE: 'gy', '+24V': 'red', '0V': 'blue' };
+export const POLE_WIRE: Record<string, WireColor> = { L1: 'brown', L2: 'black', L3: 'grey', N: 'blue', PE: 'gy', '+24V': 'red', '0V': 'blue', X1: 'red', X2: 'white' };
 
 const same = (a: Pt, b: Pt) => a[0] === b[0] && a[1] === b[1];
 

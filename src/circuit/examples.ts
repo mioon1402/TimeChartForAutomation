@@ -2083,6 +2083,70 @@ function kwhMeter(): Circuit {
   return c;
 }
 
+// ───────────────────── 3상 3선식 380V: 제어용 변압기로 조작 회로 (N 없음) ─────────────────────
+
+/**
+ * 3상 3선식 380V 공장 (N 이 없다): 주 차단기 뒤 L1 · L2 → CB0 → 제어용 변압기 TR1 (380/220V 500VA) → 2차 X1 → F1 → THR 95-96 → 정지 → 기동 ∥ MC1 13-14 → MC1 코일 · 운전등 → X2.
+ * THR 97-98 → 과부하등. 2차 X2 는 PE 에 이어 접지
+ */
+function ctrlTransformer(): Circuit {
+  const b = new Builder();
+  const T = (pole: 'L1' | 'L2' | 'L3' | 'PE', x: number) => b.part('r_term', x, 0, '', { pole });
+  const [t1, t2, t3, tPE] = [T('L1', 2), T('L2', 4), T('L3', 6), T('PE', 10)];
+  const mccb = b.part('r_mcb3', 4, 6, 'MCCB', { name: tr('주 차단기', 'Main breaker'), amps: 30 });
+  const cb0 = b.part('r_mcb2', 18, 6, 'CB0', { name: tr('변압기 1차', 'Transformer primary'), amps: 5 });
+  const trf = b.part('r_ctr', 19, 18, 'TR1', { name: tr('조작 전원', 'Control supply'), v1: 380, v2: 220, kva: 0.5 });
+  const f1 = b.part('r_fuse', 30, 18, 'F1', { name: tr('2차 퓨즈', 'Secondary fuse'), amps: 2 });
+  const mc = b.part('r_mc', 5, 22, 'MC1', { name: tr('팬 운전', 'Fan run'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const thr = b.part('r_thr', 4, 36, 'THR1', { name: tr('과부하', 'Overload') });
+  const m1 = b.part('r_motor3', 4, 48, 'M1', { name: tr('배기 팬 3.7 kW', 'Exhaust fan 3.7 kW'), spec: 'AC 380V 3.7kW', watt: 3700 });
+  const pb0 = b.part('r_pb', 40, 10, 'PB0', { name: tr('정지', 'Stop'), color: 'red' });
+  const pb1 = b.part('r_pb', 46, 10, 'PB1', { name: tr('기동', 'Start'), color: 'green' });
+  const rl = b.part('r_lamp', 54, 14, 'RL1', { name: tr('운전', 'Running'), color: 'red' });
+  const yl = b.part('r_lamp', 60, 14, 'YL1', { name: tr('과부하', 'Overload'), color: 'yellow' });
+  // 2차 X2 접지: 단자대 한 칸 (위 = X2 쪽 흰색, 아래 = PE 쪽 녹황)
+  const tbE = b.part('r_tb', 30, 30, 'TB1', { n: 1, name: tr('X2 접지', 'X2 earth') });
+  b.part('text', 0, -5, '', { text: tr('3상 3선식 380V (N 없음): 제어용 변압기 380/220V 로 조작 회로를 따로 (2차 X1 → 퓨즈 → 조작, X2 → 코일 · 램프, X2 는 접지)', '3-phase 3-wire 380 V (no neutral): a 380/220 V control transformer supplies the control circuit (X1 → fuse → control, X2 → coils and lamps, X2 earthed)') });
+  routeNets(b, 'ctrl-transformer', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [t1, ''], [mccb, '1']);
+    net('black', [t2, ''], [mccb, '3']);
+    net('grey', [t3, ''], [mccb, '5']);
+    net('brown', [mccb, '2'], [mc, '1/L1'], [cb0, '1']);
+    net('black', [mccb, '4'], [mc, '3/L2'], [cb0, '3']);
+    net('grey', [mccb, '6'], [mc, '5/L3']);
+    net('brown', [cb0, '2'], [trf, 'H1']);
+    net('black', [cb0, '4'], [trf, 'H2']);
+    net('brown', [mc, '2/T1'], [thr, '1/L1']);
+    net('black', [mc, '4/T2'], [thr, '3/L2']);
+    net('grey', [mc, '6/T3'], [thr, '5/L3']);
+    net('brown', [thr, '2/T1'], [m1, 'U']);
+    net('black', [thr, '4/T2'], [m1, 'V']);
+    net('grey', [thr, '6/T3'], [m1, 'W']);
+    net('gy', [tPE, ''], [m1, 'PE'], [trf, 'PE'], [tbE, 1]);
+    // 조작 (2차 220V): X1 → F1 → THR 95 · 97, 96 → 정지 → 기동 ∥ 자기유지 → MC1 코일 · 운전등, 98 → 과부하등, 반대쪽 → X2
+    net('red', [trf, 'X1'], [f1, '1']);
+    net('red', [f1, '2'], [thr, '95'], [thr, '97']);
+    net('red', [thr, '96'], [pb0, '11']);
+    net('red', [pb0, '12'], [pb1, '23'], [mc, '13NO']);
+    net('red', [pb1, '24'], [mc, '14NO'], [mc, 'A1'], [rl, 'X1']);
+    net('red', [thr, '98'], [yl, 'X1']);
+    net('white', [trf, 'X2'], [mc, 'A2'], [rl, 'X2'], [yl, 'X2'], [tbE, 0]);
+    return nets;
+  });
+  b.op(1000, 'PB1', 'press', tr('기동', 'Start'));
+  b.op(3000, 'THR1', 'on', tr('과부하 트립', 'Overload trip'));
+  b.op(2000, 'THR1', 'off', tr('복귀', 'Reset'));
+  b.op(1000, 'PB1', 'press', tr('다시 기동', 'Start again'));
+  b.op(3000, 'CB0', 'off', tr('변압기 1차 차단 (조작 전원 끊김)', 'Primary breaker off (control supply lost)'));
+  b.op(2000, 'CB0', 'on', tr('다시 넣음 (자기유지가 풀려 정지 그대로)', 'Back on (latch released, stays stopped)'));
+  const c = b.done();
+  c.system = '3p3w';
+  c.duration = 16000;
+  return c;
+}
+
 // ───────────────────── 가로등: 자동점멸기 + 타임 스위치 (자정 격등) ─────────────────────
 
 /**
@@ -2952,6 +3016,7 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'eocr-motor': 'motor',
   'kwh-meter': 'home',
   'street-photo': 'home',
+  'ctrl-transformer': 'motor',
   'pir-light': 'home',
   'pid-learn': 'temp',
   'freezer-defrost': 'temp',
@@ -3059,6 +3124,12 @@ export function circuitExamples(): CircuitExample[] {
       name: tr('단상 전력량계 + 분전반 (전력량 · 요금)', 'Single-phase kWh meter and panel (energy, bill)'),
       desc: tr('인입 → 전력량계 → 주 누전차단기 → 분기 3개. 히터 · 전등 · 전기 포트를 켜고 끈 만큼 kWh 가 오르고 (2.8 kWh), [해석] 탭에서 요금', 'Incoming → meter → main RCD → three branches; kWh rises as the heater, light and kettle run (2.8 kWh), bill in the Analysis tab'),
       build: kwhMeter,
+    },
+    {
+      id: 'ctrl-transformer',
+      name: tr('3상 3선식 380V: 제어용 변압기로 조작 회로 (N 없음)', '3-phase 3-wire 380 V: control circuit from a control transformer'),
+      desc: tr('N 이 없는 공장 전원에서 CB0 → 제어용 변압기 380/220V → 2차 퓨즈 → 자기유지 회로. X2 접지, 과부하등, 1차를 끊으면 조작 전원이 사라져 정지', 'No neutral: CB0 → 380/220 V control transformer → secondary fuse → latch circuit; X2 earthed, overload lamp, losing the primary drops the motor'),
+      build: ctrlTransformer,
     },
     {
       id: 'street-photo',

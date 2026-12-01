@@ -128,6 +128,8 @@ export function sanitizeCircuit(raw: unknown): Circuit | undefined {
     if (q.pe === true) p.pe = true;
     if (q.failSafe === true) p.failSafe = true;
     if (q.dark === true) p.dark = true;
+    if (typeof q.v1 === 'number' && q.v1 >= 6 && q.v1 <= 1000) p.v1 = q.v1;
+    if (typeof q.v2 === 'number' && q.v2 >= 6 && q.v2 <= 1000) p.v2 = q.v2;
     // 수조: 수위 · 전극봉 높이 · 속도 (%, %/s)
     for (const k of ['lv0', 'e1', 'e2', 'e3', 'fillRate', 'drainRate', 'useRate', 'pct'] as const) if (typeof q[k] === 'number' && Number.isFinite(q[k]) && (q[k] as number) >= 0 && (q[k] as number) <= 100) p[k] = q[k] as number;
     for (const k of ['fillTag', 'drainTag'] as const) if (typeof q[k] === 'string' && (q[k] as string).trim()) p[k] = (q[k] as string).slice(0, 40);

@@ -10,7 +10,7 @@ import { BODY_OHM, earthingOf, earthStudy, ZLOOP_TN, type EarthRow } from '../ci
 import { DEFAULT_PRICE, energyUse } from '../circuit/energy';
 import { contactNumbers, parseTerm, termChoices } from '../circuit/contacts';
 import { changeSocketLayout } from '../circuit/socket';
-import { busSize, circuitWires, darkWindow, pinPositions, POLE_SYSTEM, REAL, counterPreset, HMI_MAX, hmiTag, isPlcPart, isTempCtrl, isTempDevice, pidSetting, skLeakMa, skValues, tankSetting, tempSetting, vfdSetting, DEFAULT_SCHED, FOLLOWER, LAMP_PREFIX, lampColorName, nextTag, octalLayout, opActionLabel, palette, PARTS, partBox, partKindName, pos3Labels, PROX_TYPES, SOL_TYPES, tswSched, plcAddresses, plcBases, VALVES, type OctalLayout, type PaletteItem } from '../circuit/parts';
+import { busSize, circuitWires, ctrSetting, darkWindow, pinPositions, POLE_SYSTEM, REAL, counterPreset, HMI_MAX, hmiTag, isPlcPart, isTempCtrl, isTempDevice, pidSetting, skLeakMa, skValues, tankSetting, tempSetting, vfdSetting, DEFAULT_SCHED, FOLLOWER, LAMP_PREFIX, lampColorName, nextTag, octalLayout, opActionLabel, palette, PARTS, partBox, partKindName, pos3Labels, PROX_TYPES, SOL_TYPES, tswSched, plcAddresses, plcBases, VALVES, type OctalLayout, type PaletteItem } from '../circuit/parts';
 import type { PlcDialect } from '../plc/types';
 import { dialectName } from '../plc/program';
 import { airDriven, CircuitModel, CircuitSim, normTag, runScenario, tagKey, type OpEvent, type ScenarioResult } from '../circuit/engine';
@@ -1893,6 +1893,29 @@ function RatingFields({ p, set, circuit }: { p: Part; set: (patch: Partial<Part>
         </div>
         <p className="small muted">
           {tr(`단락 용량 ${Math.round(Math.sqrt(3) * kv * ka)} MVA. 특고압 세 상 (A B C) 이 VCB 를 거쳐 변압기 1차 (H1 H2 H3) 에 닿으면 변압기 2차에 저압이 나옵니다.`, `Fault level ${Math.round(Math.sqrt(3) * kv * ka)} MVA. When A B C reach the transformer primary through the VCB, the secondary is live.`)}
+        </p>
+      </>
+    );
+  }
+  if (p.type === 'r_ctr') {
+    const s = ctrSetting(p);
+    const opt = (vs: number[]) => vs.map((v) => ({ value: String(v), label: `${v} V` }));
+    return (
+      <>
+        <Field label={tr('1차 전압 (탭)', 'Primary (tap)')}>
+          <Select value={String(s.v1)} onChange={(v) => set({ v1: Number(v) })} options={opt([...new Set([220, 380, 440, s.v1])])} />
+        </Field>
+        <Field label={tr('2차 전압', 'Secondary')}>
+          <Select value={String(s.v2)} onChange={(v) => set({ v2: Number(v) })} options={opt([...new Set([24, 110, 220, s.v2])])} />
+        </Field>
+        <Field label={tr('용량 (VA)', 'Rating (VA)')}>
+          <NumberInput value={s.va} min={10} max={100000} step={50} onChange={(v) => set({ kva: v && v > 0 ? v / 1000 : undefined })} />
+        </Field>
+        <p className="small muted">
+          {tr(
+            `2차 X1 · X2 는 1차와 절연된 따로인 전원입니다 (주 전원의 L · N 과 섞이지 않음). 정격 전류 1차 ${(s.va / s.v1).toFixed(2)} A · 2차 ${(s.va / s.v2).toFixed(2)} A. 2차 한쪽 (X2) 을 PE 에 이어 접지할 수 있고, 2차에도 퓨즈를 넣습니다.`,
+            `X1, X2 form a separate supply isolated from the primary. Rated current ${(s.va / s.v1).toFixed(2)} A / ${(s.va / s.v2).toFixed(2)} A. X2 may be earthed to PE; fuse the secondary too.`,
+          )}
         </p>
       </>
     );

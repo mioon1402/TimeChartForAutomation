@@ -228,6 +228,23 @@ export function partGuide(type: PartType): PartGuide | null {
         tr('시뮬레이션 중 EOCR 을 누르면 트립하고 다시 누르면 리셋합니다. N 모드는 조작 전원이 끊겨도 97-98 이 열려 기동이 안 됩니다 (무전압 해방). 조작 전원이 없으면 R 모드는 트립하지 못합니다.', 'Click the EOCR while simulating to trip it, again to reset. In N mode losing control power also opens 97-98, so the motor cannot start (no-volt release); in R mode it cannot trip without power.'),
         'eocr-motor',
       );
+    case 'r_ctr':
+      return g(
+        tr('제어용 변압기 (단상 복권) 입니다. 3상 3선식 380V 처럼 N 이 없거나, 조작 회로를 주 전원과 떼어 (절연) 낮은 전압으로 쓰고 싶을 때 1차를 두 상 (또는 L-N) 에 물려 2차에 220V · 110V · 24V 교류를 만듭니다.', 'A control transformer (single-phase, isolating): when there is no neutral (3-phase 3-wire 380 V) or the control circuit should be isolated or lower, feed the primary from two phases (or L-N) and take 220 / 110 / 24 V AC from the secondary.'),
+        [
+          ['H1 · H2', tr('1차: 차단기 · 퓨즈 뒤의 두 상 (1차 탭 전압과 같게)', 'primary: two phases after a breaker or fuses (match the tap voltage)')],
+          ['X1 · X2', tr('2차: 1차와 절연된 따로인 전원. X1 → 퓨즈 → 조작 회로, X2 → 코일 · 램프의 반대쪽', 'secondary: a separate supply isolated from the primary; X1 → fuse → control circuit, X2 → the other side of coils and lamps')],
+          ['PE', tr('외함 접지', 'frame earth')],
+        ],
+        [
+          tr('주 차단기 뒤 L1 · L2 → 2P 차단기 (CB0) → H1 · H2', 'L1, L2 after the main breaker → 2-pole breaker CB0 → H1, H2'),
+          tr('X1 → 퓨즈 → THR 95-96 → 정지 → 기동 ∥ 자기유지 → 코일, 코일 반대쪽 → X2', 'X1 → fuse → THR 95-96 → stop → start ∥ hold → coil, coil return → X2'),
+          tr('2차 한쪽 (X2) 을 PE 에 이어 접지할 수 있습니다 (지락이 나면 퓨즈가 끊기게). [검사] 는 이것을 단락으로 보지 않습니다', 'X2 may be bonded to PE (so an earth fault blows the fuse); Check does not treat that as a short'),
+          tr('[속성] 에서 1차 · 2차 전압과 용량 (VA, 코일 · 램프 합보다 넉넉히) 을 고릅니다', 'Pick the primary / secondary voltage and VA rating (above the total of coils and lamps) in Properties'),
+        ],
+        tr('1차에 전압이 걸리면 2차 X1 · X2 가 전원이 됩니다. 2차는 주 전원 (L1 · L2 · L3 · N) 과 다른 계통이라 X1 과 L1 사이에 단 기기는 동작하지 않고, [해석] 은 2차가 쓰는 전력만큼 1차 전류를 셉니다.', 'With the primary energised, X1 and X2 become a supply. It is a separate system: a load between X1 and L1 does not work. Analysis adds the secondary load to the primary current.'),
+        'ctrl-transformer',
+      );
     case 'r_photo':
       return g(
         tr('자동점멸기 (광센서) 입니다. 주위가 어두워지면 L → LOAD 를 붙여 가로등 · 간판 · 외등을 켜고, 밝아지면 끕니다.', 'A twilight switch (photocell): when it gets dark it connects L to LOAD to switch street, sign or outdoor lights on, and off again at dawn.'),
