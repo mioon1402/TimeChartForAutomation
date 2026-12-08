@@ -7,7 +7,7 @@
 import type { Annotation, Project, Signal, Step, TimingRule, WavePoint } from './types';
 import { createProject, createSignal, createStep, ROLE_COLORS, STEP_COLORS } from './project';
 import { formatTime } from './format';
-import { uid } from './wave';
+import { normalize, uid } from './wave';
 
 /** cyl2 = 실린더 + 더블 솔레노이드, cyl1 = 실린더 + 싱글 솔레노이드(스프링 복귀), motor = 모터 운전, vacuum = 흡착·척 */
 export type DeviceKind = 'cyl2' | 'cyl1' | 'motor' | 'vacuum';
@@ -280,19 +280,16 @@ function niceGrid(duration: number): number {
 
 /** ON 구간 목록 → 파형 점 */
 function pulses(ivs: [number, number][], initial: 0 | 1 = 0): WavePoint[] {
-  const pts: WavePoint[] = [{ t: 0, v: initial }];
+  const merged: [number, number][] = [];
   for (const [a, b] of [...ivs].sort((x, y) => x[0] - y[0])) {
     if (b <= a) continue;
-    pts.push({ t: a, v: 1 }, { t: b, v: 0 });
+    const prev = merged[merged.length - 1];
+    if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], b);
+    else merged.push([a, b]);
   }
-  // 겹치거나 맞닿은 구간 정리
-  const out: WavePoint[] = [];
-  for (const p of pts) {
-    const last = out[out.length - 1];
-    if (last && last.t === p.t) last.v = p.v;
-    else if (!last || last.v !== p.v) out.push({ ...p });
-  }
-  return out;
+  const pts: WavePoint[] = [{ t: 0, v: initial }];
+  for (const [a, b] of merged) pts.push({ t: a, v: 1 }, { t: b, v: 0 });
+  return normalize(pts, 'bit', initial);
 }
 
 export function buildProject(spec: SeqSpec): Project {
@@ -363,7 +360,7 @@ export function buildProject(spec: SeqSpec): Project {
         if (dur > 0) p.ramp = dur;
         pts.push(p);
       }
-      add(`${d.id}:motion`, createSignal({ name: `${g} 실린더`, address: '', role: 'actuator', color: ROLE_COLORS.actuator, group: g, onLabel: d.fwdLabel, offLabel: d.retLabel, defaultRamp: d.fwdTime, points: pts }));
+      add(`${d.id}:motion`, createSignal({ name: `${g} 실린더`, address: '', role: 'actuator', color: ROLE_COLORS.actuator, group: g, onLabel: d.fwdLabel, offLabel: d.retLabel, defaultRamp: d.fwdTime, points: normalize(pts, 'bit', 0) }));
     }
     const fs = ioOf(d.id, 'fwdSen');
     const rs = ioOf(d.id, 'retSen');
@@ -380,9 +377,16 @@ export function buildProject(spec: SeqSpec): Project {
         }
       }
       if (leave !== null) offs.push([leave, endOfChart]);
+      const mergedOff: [number, number][] = [];
+      for (const [a, b] of [...offs].sort((x, y) => x[0] - y[0])) {
+        if (b <= a) continue;
+        const prev = mergedOff[mergedOff.length - 1];
+        if (prev && a <= prev[1]) prev[1] = Math.max(prev[1], b);
+        else mergedOff.push([a, b]);
+      }
       const pts: WavePoint[] = [{ t: 0, v: 1 }];
-      for (const [a, b] of offs) pts.push({ t: a, v: 0 }, { t: b, v: 1 });
-      ioSignal(rs, pts.filter((p, i) => i === 0 || p.t !== pts[i - 1].t || p.v !== pts[i - 1].v), g, 'sensor');
+      for (const [a, b] of mergedOff) pts.push({ t: a, v: 0 }, { t: b, v: 1 });
+      ioSignal(rs, normalize(pts, 'bit', 1), g, 'sensor');
     }
   }
 
@@ -490,7 +494,7 @@ export function sanitizeSequence(v: unknown): SeqSpec | undefined {
   const str = (x: unknown, d = '') => (typeof x === 'string' ? x : d);
   const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : d);
   const devices: SeqDevice[] = (o.devices as unknown[])
-    .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object' && typeof (d as { id?: unknown }).id === 'string')
+    .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object' && typeof (d as { id?: unknown }).id === 'string' && ((d as { id: string }).id).length > 0)
     .map((d) => {
       const kind = KINDS.includes(d.kind as DeviceKind) ? (d.kind as DeviceKind) : 'cyl2';
       const def = kindDefaults(kind);

@@ -76,8 +76,9 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
   const started = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const rt = prog.createRuntime(settings);
   const warnings: string[] = [];
-  const dt = Math.max(settings.scanTime, 0.1);
-  let nScans = Math.floor(settings.duration / dt) + 1;
+  const dt = Number.isFinite(settings.scanTime) ? Math.max(settings.scanTime, 0.1) : 10;
+  const dur = Number.isFinite(settings.duration) && settings.duration >= 0 ? settings.duration : 0;
+  let nScans = Math.floor(dur / dt) + 1;
   if (nScans > MAX_SCANS) {
     warnings.push(`스캔 수가 너무 많아 ${MAX_SCANS.toLocaleString()} 스캔까지만 실행합니다. 스캔 타임을 늘리거나 시간을 줄이세요.`);
     nScans = MAX_SCANS;
@@ -117,10 +118,12 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
   }
 
   // 기록 대상
+  const devType = new Map(prog.devices.map((d) => [d.name, d.type]));
   const recorders = new Map<string, { type: 'bit' | 'word'; points: WavePoint[]; last: string | number | null }>();
   const addRec = (d: string) => {
     if (!d || recorders.has(d)) return;
-    recorders.set(d, { type: rt.valueType(d), points: [], last: null });
+    const type = rt.valueType(d) === 'word' || devType.get(d) === 'word' ? 'word' : 'bit';
+    recorders.set(d, { type, points: [], last: null });
   };
   settings.watch.forEach(addRec);
   const stepDev = settings.stepDevice && !settings.stepDevice.startsWith('@') ? settings.stepDevice : '';
@@ -139,11 +142,16 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
     if (m.counter && st.lastWritten !== null) {
       const cur = rt.readWord(m.counter);
       if (Math.round(cur) !== st.lastWritten) {
+        if (st.vel !== 0 && step > 0) {
+          const prevPos = Math.min(hi, Math.max(lo, st.pos + (st.vel * step) / 1000));
+          const t0 = Math.round((t - 0.001) * 1000) / 1000;
+          if (t0 > (st.points[st.points.length - 1]?.t ?? -1)) st.points.push({ t: t0, v: round3(prevPos) });
+        }
         st.pos = cur;
         breakPoint = true;
       }
     }
-    if (step > 0 && st.vel !== 0) st.pos = Math.min(hi, Math.max(lo, st.pos + (st.vel * step) / 1000));
+    if (!breakPoint && step > 0 && st.vel !== 0) st.pos = Math.min(hi, Math.max(lo, st.pos + (st.vel * step) / 1000));
     const f = m.fwd ? rt.readBit(m.fwd) : false;
     const r = m.rev ? rt.readBit(m.rev) : false;
     const dir = f && !r ? 1 : r && !f ? -1 : 0;
@@ -170,6 +178,7 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
   };
 
   let prevT = 0;
+  let ranScans = 0;
   for (let k = 0; k < nScans; k++) {
     const t = Math.round(k * dt * 1000) / 1000;
     for (const s of stimuli) rt.writeBit(s.device, stimulusValue(s, t));
@@ -224,6 +233,7 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
     }
 
     rt.scan(t, k);
+    ranScans = k + 1;
 
     for (const [d, r] of recorders) {
       const raw = rt.readValue(d);
@@ -234,9 +244,10 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
       }
     }
     prevT = t;
+    if (rt.aborted) break;
   }
 
-  const simulated = (nScans - 1) * dt;
+  const simulated = Math.max(0, ranScans - 1) * dt;
   for (const st of axes.values()) {
     const lastPt = st.points[st.points.length - 1];
     if (lastPt.t < simulated) st.points.push({ t: simulated, v: round3(st.pos) });
@@ -273,7 +284,7 @@ export function runSimulation(prog: ParsedProgram, settings: SimSettings): SimRe
     stepTrace: stepDev ? toTrace(stepDev) : null,
     stlTraces: stlDevs.map(toTrace),
     outputTraces: outDevs.map(toTrace),
-    scans: nScans,
+    scans: ranScans,
     simulated,
     lastChange: last,
     warnings: [...warnings, ...rt.warnings],
@@ -309,9 +320,16 @@ export function toAnalogPoints(points: WavePoint[]): WavePoint[] {
 }
 
 function numericRange(points: WavePoint[]): [number, number] {
-  const vs = points.map((p) => Number(p.v));
-  const lo = Math.min(...vs);
-  const hi = Math.max(...vs);
+  if (!points.length) return [0, 1];
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const p of points) {
+    const v = Number(p.v);
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  if (!Number.isFinite(lo)) return [0, 1];
   return lo === hi ? [lo, lo + 1] : [lo, hi];
 }
 
@@ -430,16 +448,18 @@ export function applySimulation(base: Project, prog: ParsedProgram, settings: Si
     const key = a.model.name || '축';
     const prev = existing.get(key);
     const pts = normalize(a.points, 'analog', a.model.initial);
+    const lo = Math.min(a.model.min, a.model.max);
+    const hi = Math.max(a.model.min, a.model.max);
     const sig =
       prev && prev.kind === 'analog'
-        ? { ...prev, points: pts, analogMin: a.model.min, analogMax: a.model.max }
+        ? { ...prev, points: pts, analogMin: lo, analogMax: hi }
         : createSignal({
             name: key,
             address: '',
             kind: 'analog',
             role: 'actuator',
-            analogMin: Math.min(a.model.min, a.model.max),
-            analogMax: Math.max(a.model.min, a.model.max),
+            analogMin: lo,
+            analogMax: hi,
             unit: a.model.unit,
             heightScale: 1.6,
             comment: a.model.counter ? `→ ${a.model.counter}` : '',

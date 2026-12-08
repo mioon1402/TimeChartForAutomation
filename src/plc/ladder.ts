@@ -535,7 +535,11 @@ export function ilToLadder(text: string, dialect: LdDialect): { ladder: Ladder; 
       afterOut = false;
     }
     if (I.op === 'MPS') mps++;
-    if (I.op === 'MPP') mps = Math.max(0, mps - 1);
+    if (I.op === 'MPP') {
+      mps = Math.max(0, mps - 1);
+      afterOut = false;
+    }
+    if (I.op === 'MRD') afterOut = false;
     cur.push(I);
     if (!['LD', 'AND', 'OR', 'ANB', 'ORB', 'MPS', 'MRD', 'MPP'].includes(I.op)) afterOut = true;
   });
@@ -713,7 +717,7 @@ function shiftRows(r: LdRung, from: number, by: 1 | -1): LdRung {
   const vl = r.vl
     .map((v) => v.split(',').map(Number))
     .map(([row, x]) => [by < 0 && row === from ? -1 : row < from ? row : row + by, x])
-    .filter(([row]) => row >= 0)
+    .filter(([row]) => row >= 0 && row + 1 < r.rows + by)
     .map(([row, x]) => `${row},${x}`);
   return { ...r, rows: r.rows + by, cells, outs, vl: [...new Set(vl)] };
 }

@@ -52,6 +52,8 @@ export function ChartEditor() {
   const bodyRef = useRef<SVGSVGElement>(null);
   const headRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<Drag | null>(null);
+  const resizeCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => resizeCleanup.current?.(), []);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [hoverEdge, setHoverEdge] = useState<{ signalId: string; index: number } | null>(null);
   const [ctx, setCtx] = useState<CtxMenu | null>(null);
@@ -237,10 +239,13 @@ export function ChartEditor() {
           startDrag({ kind: 'draw', sigId: sig.id, t0, t1: t0, value });
         } else if (sig.kind === 'bus') startDrag({ kind: 'busdraw', sigId: sig.id, t0, t1: t0 });
         else if (sig.kind === 'analog') {
-          const min = sig.analogMin ?? 0;
-          const max = sig.analogMax ?? 10;
-          const pad = 5;
-          const frac = 1 - (y - row.y - pad) / (row.h - 2 * pad);
+          const rawMin = sig.analogMin ?? 0;
+          const rawMax = sig.analogMax ?? 10;
+          const min = Math.min(rawMin, rawMax);
+          const max = Math.max(rawMin, rawMax);
+          const pad = Math.min(5, row.h / 2);
+          const avail = row.h - 2 * pad;
+          const frac = avail > 0 ? 1 - (y - row.y - pad) / avail : 0.5;
           const v = Math.round((min + Math.min(Math.max(frac, 0), 1) * (max - min)) * 100) / 100;
           s.updateSignal(sig.id, (q) => ({ ...q, points: normalize([...q.points.filter((p) => Math.abs(p.t - t0) > 1e-6), { t: t0, v }], 'analog', q.points[0]?.v ?? 0) }));
         } else s.toast(tr('클럭 신호는 속성 패널에서 주기를 설정합니다.', 'Set clock period in the properties panel.'));
@@ -326,7 +331,7 @@ export function ChartEditor() {
         s.updateAnnotation(d.id, { t: snapT(t) } as Partial<Annotation>, 'marker-drag');
         return;
       case 'note':
-        s.updateAnnotation(d.id, { t: snapT(t - d.dt) } as Partial<Annotation>, 'note-drag');
+        s.updateAnnotation(d.id, { t: Math.max(0, snapT(t - d.dt)) } as Partial<Annotation>, 'note-drag');
         return;
     }
   };
@@ -558,24 +563,32 @@ export function ChartEditor() {
           <div
             className="label-resizer"
             onPointerDown={(e) => {
+              resizeCleanup.current?.();
               const startX = e.clientX;
               const startW = labelW;
               const move = (ev: PointerEvent) => setLabelW(Math.min(520, Math.max(110, startW + ev.clientX - startX)));
-              const up = () => {
+              const cleanup = () => {
                 window.removeEventListener('pointermove', move);
                 window.removeEventListener('pointerup', up);
+                window.removeEventListener('pointercancel', up);
+                resizeCleanup.current = null;
+              };
+              const up = () => {
+                cleanup();
                 setLabelW((w) => {
                   storageSet(LABEL_W_KEY, String(w));
                   return w;
                 });
               };
+              resizeCleanup.current = cleanup;
               window.addEventListener('pointermove', move);
               window.addEventListener('pointerup', up);
+              window.addEventListener('pointercancel', up);
             }}
           />
         </div>
         <div className="chart-head" style={{ height: headerH }}>
-          <svg ref={headRef} width={waveW} height={headerH} onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onBodyUp} onDoubleClick={onHeadDouble} onContextMenu={(e) => {
+          <svg ref={headRef} width={waveW} height={headerH} onPointerDown={onHeadDown} onPointerMove={onHeadMove} onPointerUp={onBodyUp} onPointerCancel={onBodyUp} onDoubleClick={onHeadDouble} onContextMenu={(e) => {
             e.preventDefault();
             st().setCursor('A', null);
             st().setCursor('B', null);
@@ -594,6 +607,7 @@ export function ChartEditor() {
             onPointerDown={onBodyDown}
             onPointerMove={onBodyMove}
             onPointerUp={onBodyUp}
+            onPointerCancel={onBodyUp}
             onPointerLeave={() => {
               st().setHoverT(null);
               if (hoverEdge) setHoverEdge(null);
@@ -653,6 +667,8 @@ function LabelColumn({ layout, width, selIds }: { layout: ChartLayout; width: nu
   const st = useStore.getState;
   const [editing, setEditing] = useState<string | null>(null);
   const [dragY, setDragY] = useState<{ id: string; y: number } | null>(null);
+  const reorderCleanup = useRef<(() => void) | null>(null);
+  useEffect(() => () => reorderCleanup.current?.(), []);
 
   const dropIndex = (y: number): number => {
     let idx = layout.rows.length;
@@ -697,20 +713,32 @@ function LabelColumn({ layout, width, selIds }: { layout: ChartLayout; width: nu
               title={tr('드래그하여 순서 변경', 'Drag to reorder')}
               onPointerDown={(e) => {
                 e.preventDefault();
+                reorderCleanup.current?.();
                 const col = (e.currentTarget as HTMLElement).closest('.chart-labels')!;
                 const top = col.getBoundingClientRect().top;
                 setDragY({ id: s.id, y: e.clientY - top });
                 const move = (ev: PointerEvent) => setDragY({ id: s.id, y: ev.clientY - top });
-                const up = (ev: PointerEvent) => {
+                const cleanup = () => {
                   window.removeEventListener('pointermove', move);
                   window.removeEventListener('pointerup', up);
+                  window.removeEventListener('pointercancel', cancel);
+                  reorderCleanup.current = null;
+                };
+                const cancel = () => {
+                  cleanup();
+                  setDragY(null);
+                };
+                const up = (ev: PointerEvent) => {
+                  cleanup();
                   const to = dropIndex(ev.clientY - top);
                   setDragY(null);
                   const from = r.index;
                   if (to !== from && to !== from + 1) st().moveSignal(s.id, to > from ? to - 1 : to);
                 };
+                reorderCleanup.current = cleanup;
                 window.addEventListener('pointermove', move);
                 window.addEventListener('pointerup', up);
+                window.addEventListener('pointercancel', cancel);
               }}
             >
               ⋮⋮
@@ -794,7 +822,7 @@ function ContextMenu({ ctx, onClose }: { ctx: CtxMenu; onClose: () => void }) {
   const bit = sig?.kind === 'bit';
   const ramp = sig?.defaultRamp;
   const t = ctx.t;
-  const style = { left: Math.min(ctx.x, window.innerWidth - 240), top: Math.min(ctx.y, window.innerHeight - 420) };
+  const style = { left: Math.max(4, Math.min(ctx.x, window.innerWidth - 240)), top: Math.max(4, Math.min(ctx.y, window.innerHeight - 420)) };
   return (
     <div className="menu-pop ctx" style={style} ref={ref}>
       <div className="menu-title">{formatTime(t, project.settings.timeUnit)}</div>

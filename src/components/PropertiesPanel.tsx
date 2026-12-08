@@ -526,10 +526,17 @@ function StepProps({ step }: { step: Step }) {
         </Field>
         <div className="grid2">
           <Field label={tr('시작', 'Start')}>
-            <TimeInput value={step.start} onChange={(v) => v !== undefined && up({ start: v })} />
+            <TimeInput
+              value={step.start}
+              onChange={(v) => {
+                if (v === undefined) return;
+                const len = Math.max(step.end - step.start, project.settings.grid, 1);
+                up(v < step.end ? { start: v } : { start: v, end: v + len });
+              }}
+            />
           </Field>
           <Field label={tr('끝', 'End')}>
-            <TimeInput value={step.end} onChange={(v) => v !== undefined && up({ end: v })} />
+            <TimeInput value={step.end} onChange={(v) => v !== undefined && up({ end: Math.max(v, step.start + 1e-3) })} />
           </Field>
         </div>
         <p className="muted small">

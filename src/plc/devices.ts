@@ -25,33 +25,34 @@ export function normDevice(raw: string, dialect: PlcDialect): string {
 
 /** 상수인가? K10, H1F, 10, 16#FF, S5T#2S, T#2S, C#5, TRUE/FALSE */
 export function isConstant(s: string): boolean {
-  const u = s.trim().toUpperCase();
-  return (
-    /^K-?\d+$/.test(u) ||
-    /^H[0-9A-F]+$/.test(u) ||
-    /^-?\d+(\.\d+)?$/.test(u) ||
-    /^(16|8|2)#[0-9A-F_]+$/.test(u) ||
-    /^(S5T|T|TIME|LT)#/.test(u) ||
-    /^C#\d+$/.test(u) ||
-    /^[BW]#16#[0-9A-F]+$/.test(u) ||
-    /^E-?\d+$/.test(u) ||
-    u === 'TRUE' ||
-    u === 'FALSE'
-  );
+  return constValue(s) !== null;
 }
 
 /** 상수 값. 시간 상수는 ms 로 반환 (isTime=true) */
 export function constValue(s: string): { value: number; isTime: boolean } | null {
+  if (!s) return null;
   const u = s.trim().toUpperCase();
+  if (!u) return null;
   let m: RegExpExecArray | null;
-  if ((m = /^K(-?\d+)$/.exec(u))) return { value: parseInt(m[1], 10), isTime: false };
-  if ((m = /^H([0-9A-F]+)$/.exec(u))) return { value: parseInt(m[1], 16), isTime: false };
-  if ((m = /^(-?\d+(?:\.\d+)?)$/.exec(u))) return { value: parseFloat(m[1]), isTime: false };
-  if ((m = /^16#([0-9A-F_]+)$/.exec(u))) return { value: parseInt(m[1].replace(/_/g, ''), 16), isTime: false };
-  if ((m = /^8#([0-7_]+)$/.exec(u))) return { value: parseInt(m[1].replace(/_/g, ''), 8), isTime: false };
-  if ((m = /^2#([01_]+)$/.exec(u))) return { value: parseInt(m[1].replace(/_/g, ''), 2), isTime: false };
-  if ((m = /^[BW]#16#([0-9A-F]+)$/.exec(u))) return { value: parseInt(m[1], 16), isTime: false };
-  if ((m = /^C#(\d+)$/.exec(u))) return { value: parseInt(m[1], 10), isTime: false };
+  const fin = (v: number): { value: number; isTime: boolean } | null => (Number.isFinite(v) ? { value: v, isTime: false } : null);
+  if ((m = /^K([+-]?\d+)$/.exec(u))) return fin(parseInt(m[1], 10));
+  if ((m = /^H([0-9A-F]+)$/.exec(u))) return fin(parseInt(m[1], 16));
+  if ((m = /^E([+-]?\d+(?:\.\d+)?)$/.exec(u))) return fin(parseFloat(m[1]));
+  if ((m = /^([+-]?\d+(?:\.\d+)?)$/.exec(u))) return fin(parseFloat(m[1]));
+  if ((m = /^16#([0-9A-F_]+)$/.exec(u))) {
+    const digits = m[1].replace(/_/g, '');
+    return digits ? fin(parseInt(digits, 16)) : null;
+  }
+  if ((m = /^8#([0-7_]+)$/.exec(u))) {
+    const digits = m[1].replace(/_/g, '');
+    return digits ? fin(parseInt(digits, 8)) : null;
+  }
+  if ((m = /^2#([01_]+)$/.exec(u))) {
+    const digits = m[1].replace(/_/g, '');
+    return digits ? fin(parseInt(digits, 2)) : null;
+  }
+  if ((m = /^[BW]#16#([0-9A-F]+)$/.exec(u))) return fin(parseInt(m[1], 16));
+  if ((m = /^C#(\d+)$/.exec(u))) return fin(parseInt(m[1], 10));
   if (/^(S5T|T|TIME|LT)#/.test(u)) {
     const ms = parseTime(u);
     return ms === null ? null : { value: ms, isTime: true };
@@ -63,7 +64,7 @@ export function constValue(s: string): { value: number; isTime: boolean } | null
 
 export function isTimerDevice(d: string, dialect: PlcDialect): boolean {
   if (dialect === 'st') return false;
-  return /^(T|TS|TC)\d+$/.test(d) || (dialect === 'ls' && /^T\d+$/.test(d));
+  return /^(T|TS|TC|ST)\d+$/.test(d);
 }
 
 export function isCounterDevice(d: string, dialect: PlcDialect): boolean {
@@ -201,7 +202,10 @@ export function specialBit(d: string, dialect: PlcDialect, scan: number, t: numb
 }
 
 export function isSpecialDevice(d: string, dialect: PlcDialect): boolean {
-  return specialBit(d, dialect, 1, 0) !== undefined || /^(M8\d{3}|SM\d+|SD\d+|D8\d{3}|F\d{4,5}|_\w+)$/.test(d);
+  if (specialBit(d, dialect, 1, 0) !== undefined) return true;
+  if (dialect === 'mitsubishi') return /^(M8\d{3}|SM\d+|SD\d+|D8\d{3})$/.test(d);
+  if (dialect === 'ls') return /^(F\d{4,5}|_\w+)$/.test(d);
+  return false;
 }
 
 /** 미쓰비시 타이머 단위 (ms) */

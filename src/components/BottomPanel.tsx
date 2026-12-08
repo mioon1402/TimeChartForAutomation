@@ -354,6 +354,7 @@ function StepsTab() {
       if (v === '0' || v === '' || v === 'x') continue;
       const start = sig.points[i].t;
       const end = i + 1 < sig.points.length ? sig.points[i + 1].t : project.settings.duration;
+      if (!(end > start)) continue;
       steps.push(createStep({ label: /^\d+$/.test(v) ? `S${v}` : v, start, end, description: '', color: STEP_COLORS[steps.length % STEP_COLORS.length] }));
     }
     commit({ ...project, steps });

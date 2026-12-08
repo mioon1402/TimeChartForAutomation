@@ -178,6 +178,7 @@ function levelY(v: WavePoint['v'], yHi: number, yLo: number): number {
 }
 
 function bitVertices(pts: WavePoint[], x: (t: number) => number, yHi: number, yLo: number, tEnd: number): Vertex[] {
+  if (!pts.length) return [{ x: x(0), y: yLo }, { x: x(tEnd), y: yLo }];
   const V: Vertex[] = [{ x: x(0), y: levelY(pts[0].v, yHi, yLo) }];
   for (let i = 1; i < pts.length; i++) {
     const p = pts[i];
@@ -208,7 +209,7 @@ function BitWave({ s, row, x, tEnd, colors, fill, gray, showTimes, project, idp 
     if (p.v !== 'x' && p.v !== 'z') return;
     const te = i + 1 < pts.length ? pts[i + 1].t : tEnd;
     if (p.v === 'x')
-      unknown.push(<rect key={i} x={x(p.t)} y={yHi} width={Math.max(0, x(te) - x(p.t))} height={yLo - yHi} fill={`url(#${idp}-hatch)`} stroke={col} strokeWidth={1} />);
+      unknown.push(<rect key={i} x={x(p.t)} y={yHi} width={Math.max(0, x(te) - x(p.t))} height={Math.max(0, yLo - yHi)} fill={`url(#${idp}-hatch)`} stroke={col} strokeWidth={1} />);
   });
   const times: ReactNode[] = [];
   if (showTimes) {
@@ -245,9 +246,10 @@ function BusWave({ s, row, x, tEnd, gray, idp }: { s: Signal; row: RowLayout; x:
     const ts = pts[i].t;
     if (ts >= tEnd) break;
     const te = Math.min(i + 1 < pts.length ? pts[i + 1].t : tEnd, tEnd);
+    if (te <= ts) continue;
     const xs = x(ts);
     const xe = x(te);
-    const w = xe - xs;
+    const w = Math.max(0, xe - xs);
     const k = Math.min(4, w / 2);
     const v = String(pts[i].v);
     const isX = v === 'x' || v === 'X';
@@ -273,13 +275,18 @@ function BusWave({ s, row, x, tEnd, gray, idp }: { s: Signal; row: RowLayout; x:
 }
 
 function AnalogWave({ s, row, x, tEnd, colors, gray }: { s: Signal; row: RowLayout; x: (t: number) => number; tEnd: number; colors: ChartColors; gray?: boolean }) {
-  const pad = 5;
+  const pad = Math.min(5, row.h / 2);
   const yHi = row.y + pad;
   const yLo = row.y + row.h - pad;
-  const min = s.analogMin ?? 0;
-  const max = s.analogMax ?? 10;
+  const rawMin = s.analogMin ?? 0;
+  const rawMax = s.analogMax ?? 10;
+  const min = Math.min(rawMin, rawMax);
+  const max = Math.max(rawMin, rawMax);
   const span = max - min || 1;
-  const y = (v: number) => yLo - ((Math.min(Math.max(v, min), max) - min) / span) * (yLo - yHi);
+  const y = (v: number) => {
+    const n = Number.isFinite(v) ? v : min;
+    return yLo - ((Math.min(Math.max(n, min), max) - min) / span) * (yLo - yHi);
+  };
   const pts = s.points.filter((p) => p.t <= tEnd);
   const V: Vertex[] = pts.map((p) => ({ x: x(p.t), y: y(Number(p.v)) }));
   if (V.length) V.push({ x: x(tEnd), y: V[V.length - 1].y });

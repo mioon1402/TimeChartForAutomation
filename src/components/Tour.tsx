@@ -342,6 +342,7 @@ interface Box {
 }
 
 const PAD = 6;
+let tourBackup: { doc: Book; tab: S['tab']; bottom: S['bottom']; fileName: string; dirty: boolean } | null = null;
 
 export function Tour({ id, onClose }: { id: TourId; onClose: () => void }) {
   const lang = useStore((s) => s.lang);
@@ -352,21 +353,27 @@ export function Tour({ id, onClose }: { id: TourId; onClose: () => void }) {
   const [doneFlash, setDoneFlash] = useState(false);
   const popRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<S>(st());
-  const backup = useRef<{ doc: Book; tab: S['tab']; bottom: S['bottom']; fileName: string; dirty: boolean } | null>(null);
   const step = steps[Math.min(i, steps.length - 1)];
   const last = i >= steps.length - 1;
 
   // 시작: 지금 차트 보관 → 튜토리얼 차트
   useEffect(() => {
-    const s = st();
-    const doc = s.getDocument();
-    backup.current = { doc, tab: s.tab, bottom: s.bottom, fileName: s.fileName, dirty: s.dirty };
-    saveTutorialBackup(doc);
+    if (!tourBackup) {
+      const s = st();
+      const doc = s.getDocument();
+      tourBackup = { doc, tab: s.tab, bottom: s.bottom, fileName: s.fileName, dirty: s.dirty };
+      saveTutorialBackup(doc);
+    }
+    setI(0);
     setupTour(id);
+    return () => {
+      if (!st().tour) tourBackup = null;
+    };
   }, [id]);
 
   const finish = (keep: boolean) => {
-    const b = backup.current;
+    const b = tourBackup;
+    tourBackup = null;
     clearTutorialBackup();
     if (!keep && b) {
       st().loadDocument(b.doc, b.fileName);

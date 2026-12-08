@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { hasAutosave, selectedSignalIds, useStore } from './store/store';
 import { copySignalsText, pasteSignals } from './model/signalClipboard';
 import { ChartEditor } from './components/ChartEditor';
@@ -48,6 +48,7 @@ export default function App() {
     setWelcome(false);
   };
   const [dropping, setDropping] = useState(false);
+  const dragDepth = useRef(0);
   useShortcuts();
 
   useEffect(() => {
@@ -139,33 +140,45 @@ export default function App() {
   return (
     <div
       className={`app tab-${tab} ${WEB_TRIAL ? 'web-trial' : ''}`}
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
-          e.preventDefault();
+          dragDepth.current++;
           setDropping(true);
         }
       }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDropping(false);
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          if (!dropping) setDropping(true);
+        }
+      }}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDropping(false);
       }}
       onDrop={async (e) => {
         e.preventDefault();
+        dragDepth.current = 0;
         setDropping(false);
         const f = e.dataTransfer.files[0];
         if (!f) return;
-        const r = /\.(tchart|json|tct|csv|tsv)$/i.test(f.name) ? { text: await readTextSmart(f) } : await readProgramFile(f);
-        if (!r) return;
-        const text = r.text;
-        if (/\.(tchart|json|tct|csv|tsv)$/i.test(f.name)) loadFromText(f.name, text);
-        else {
-          // PLC 소스로 간주
-          const { detectDialect } = await import('./plc/program');
-          const dialect = /\.(st|scl)$/i.test(f.name) ? 'st' : detectDialect(text);
-          const s = useStore.getState();
-          const cur = s.project.plc;
-          s.commit({ ...s.project, plc: { dialect, source: text, comments: cur?.comments ?? '', sim: cur?.sim ?? (await import('./plc/types')).defaultSimSettings() } });
-          s.setTab('plc');
-          s.toast(tr(`${f.name} 을(를) PLC 프로그램으로 불러왔습니다`, `Loaded ${f.name} as PLC program`), 'ok');
+        try {
+          const r = /\.(tchart|json|tct|csv|tsv)$/i.test(f.name) ? { text: await readTextSmart(f) } : await readProgramFile(f);
+          if (!r) return;
+          const text = r.text;
+          if (/\.(tchart|json|tct|csv|tsv)$/i.test(f.name)) loadFromText(f.name, text);
+          else {
+            // PLC 소스로 간주
+            const { detectDialect } = await import('./plc/program');
+            const dialect = /\.(st|scl)$/i.test(f.name) ? 'st' : detectDialect(text);
+            const s = useStore.getState();
+            const cur = s.project.plc;
+            s.commit({ ...s.project, plc: { dialect, source: text, comments: cur?.comments ?? '', sim: cur?.sim ?? (await import('./plc/types')).defaultSimSettings() } });
+            s.setTab('plc');
+            s.toast(tr(`${f.name} 을(를) PLC 프로그램으로 불러왔습니다`, `Loaded ${f.name} as PLC program`), 'ok');
+          }
+        } catch (err) {
+          useStore.getState().toast(tr('파일을 읽지 못했습니다: ', 'Failed to read file: ') + (err as Error).message, 'error');
         }
       }}
     >

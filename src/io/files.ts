@@ -26,10 +26,15 @@ export function openTextFile(accept: string): Promise<OpenedFile | null> {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.oncancel = () => resolve(null);
     input.onchange = async () => {
       const f = input.files?.[0];
       if (!f) return resolve(null);
-      resolve({ name: f.name, text: await readTextSmart(f) });
+      try {
+        resolve({ name: f.name, text: await readTextSmart(f) });
+      } catch {
+        resolve(null);
+      }
     };
     input.click();
   });
@@ -41,6 +46,7 @@ export function pickFile(accept: string): Promise<File | null> {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept;
+    input.oncancel = () => resolve(null);
     input.onchange = () => resolve(input.files?.[0] ?? null);
     input.click();
   });

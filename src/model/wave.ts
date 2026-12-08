@@ -75,6 +75,7 @@ export function indexAt(points: WavePoint[], t: number): number {
 /** 시각 t 에서의 값 (analog 는 선형 보간) */
 export function valueAt(points: WavePoint[], t: number, kind: SignalKind = 'bit'): WaveValue {
   if (points.length === 0) return 0;
+  if (!Number.isFinite(t)) return points[0].v;
   const i = indexAt(points, t);
   const p = points[i];
   if (kind === 'analog' && i < points.length - 1) {
@@ -97,6 +98,7 @@ export function setRange(
   kind: SignalKind = 'bit',
   ramp?: number,
 ): WavePoint[] {
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return points;
   if (t1 < t0) [t0, t1] = [t1, t0];
   if (t1 - t0 < EPS) return points;
   const after = valueAt(points, t1, kind === 'analog' ? 'bit' : kind);
@@ -112,6 +114,7 @@ export function setRange(
 
 /** 시각 t 이후 전체를 값 v 로 */
 export function setFrom(points: WavePoint[], t: number, v: WaveValue, kind: SignalKind = 'bit', ramp?: number): WavePoint[] {
+  if (!Number.isFinite(t)) return points;
   const kept = points.filter((p) => p.t < t - EPS);
   const pt: WavePoint = { t, v };
   if (ramp && ramp > 0) pt.ramp = ramp;
@@ -129,7 +132,7 @@ export function invertWave(points: WavePoint[]): WavePoint[] {
 
 /** 한 전환(인덱스 i, i>=1)의 시각을 이동 - 앞뒤 전환 사이로 제한 */
 export function moveEdge(points: WavePoint[], i: number, t: number, kind: SignalKind = 'bit'): WavePoint[] {
-  if (i <= 0 || i >= points.length) return points;
+  if (i <= 0 || i >= points.length || !Number.isFinite(t)) return points;
   const prev = points[i - 1];
   const next = points[i + 1];
   const minT = prev.t;
@@ -160,13 +163,16 @@ export function setRamp(points: WavePoint[], i: number, ramp: number): WavePoint
 
 /** at 시점에 dt 만큼 시간 삽입 (이후 전환이 뒤로 밀림) */
 export function insertTime(points: WavePoint[], at: number, dt: number): WavePoint[] {
+  if (!Number.isFinite(at) || !Number.isFinite(dt) || dt <= 0) return points;
   return points.map((p) => (p.t >= at - EPS && p.t > 0 ? { ...p, t: roundT(p.t + dt) } : p));
 }
 
 /** [t0, t1) 구간 삭제 (이후 전환이 앞당겨짐) */
 export function deleteTime(points: WavePoint[], t0: number, t1: number, kind: SignalKind = 'bit'): WavePoint[] {
+  if (!Number.isFinite(t0) || !Number.isFinite(t1)) return points;
   if (t1 < t0) [t0, t1] = [t1, t0];
   const dt = t1 - t0;
+  if (dt <= 0) return points;
   const vAtT1 = valueAt(points, t1, kind === 'analog' ? 'bit' : kind);
   const before = points.filter((p) => p.t < t0 - EPS);
   const after = points.filter((p) => p.t >= t1 - EPS).map((p) => ({ ...p, t: roundT(p.t - dt) }));
@@ -175,15 +181,23 @@ export function deleteTime(points: WavePoint[], t0: number, t1: number, kind: Si
 }
 
 /** 시간 스케일 (factor 배) */
-export function scaleTime(points: WavePoint[], factor: number): WavePoint[] {
-  return points.map((p) => {
+export function scaleTime(points: WavePoint[], factor: number, kind: SignalKind = 'bit'): WavePoint[] {
+  if (!Number.isFinite(factor) || factor <= 0) return points;
+  const scaled = points.map((p) => {
     const q: WavePoint = { t: roundT(p.t * factor), v: p.v };
     if (p.ramp) q.ramp = roundT(p.ramp * factor);
     return q;
   });
+  return normalize(scaled, kind, points[0]?.v ?? 0);
 }
 
 export function shiftWave(points: WavePoint[], dt: number, kind: SignalKind = 'bit'): WavePoint[] {
+  if (!Number.isFinite(dt) || dt === 0) return points;
+  if (dt < 0) {
+    const initial = valueAt(points, -dt, kind);
+    const moved = points.filter((p) => p.t > -dt + EPS).map((p) => ({ ...p, t: roundT(p.t + dt) }));
+    return normalize([{ t: 0, v: initial }, ...moved], kind, initial);
+  }
   const initial = points[0]?.v ?? 0;
   const moved = points.map((p, i) => (i === 0 ? p : { ...p, t: roundT(p.t + dt) }));
   return normalize(
@@ -250,16 +264,24 @@ export function levelIntervals(points: WavePoint[], duration: number, level: 0 |
 
 /** 클럭 신호의 파형 생성 */
 export function clockPoints(sig: Pick<Signal, 'clockPeriod' | 'clockDuty' | 'clockPhase'>, duration: number): WavePoint[] {
-  const period = Math.max(sig.clockPeriod ?? 100, 0.001);
-  const duty = Math.min(Math.max(sig.clockDuty ?? 0.5, 0.01), 0.99);
-  const phase = sig.clockPhase ?? 0;
+  const rawPeriod = sig.clockPeriod ?? 100;
+  const period = Math.max(Number.isFinite(rawPeriod) ? rawPeriod : 100, 0.001);
+  const rawDuty = sig.clockDuty ?? 0.5;
+  const duty = Math.min(Math.max(Number.isFinite(rawDuty) ? rawDuty : 0.5, 0.01), 0.99);
+  const rawPhase = sig.clockPhase ?? 0;
+  const phase = Number.isFinite(rawPhase) ? rawPhase : 0;
+  const dur = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const pts: WavePoint[] = [{ t: 0, v: 0 }];
   const maxEdges = 20000;
+  // 음수 위상은 t=0 직전 주기로 정규화해 maxEdges 소모와 [0, f) 누락을 방지한다
+  let start = phase;
+  if (start < 0) start = phase + Math.floor(-phase / period) * period;
   let n = 0;
-  for (let t = phase; t < duration && n < maxEdges; t += period, n += 2) {
-    if (t >= 0) pts.push({ t: roundT(t), v: 1 });
+  for (let t = start; t < dur && n < maxEdges; t += period, n += 2) {
     const f = t + period * duty;
-    if (f >= 0 && f < duration) pts.push({ t: roundT(f), v: 0 });
+    if (t >= 0) pts.push({ t: roundT(t), v: 1 });
+    else if (f > 0) pts.push({ t: 0, v: 1 });
+    if (f > 0 && f < dur) pts.push({ t: roundT(f), v: 0 });
   }
   return normalize(pts, 'bit', 0);
 }

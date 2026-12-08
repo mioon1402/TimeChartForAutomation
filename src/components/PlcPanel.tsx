@@ -43,13 +43,23 @@ export function PlcPanel() {
   const project = useStore((s) => s.project);
   const { commit, setTab, toast } = useStore.getState();
   const cfg: PlcConfig = project.plc ?? defaultConfig();
-  const setCfg = (patch: Partial<PlcConfig>, key?: string) => commit({ ...useStore.getState().project, plc: { ...cfg, ...patch } }, key);
-  const setSim = (patch: Partial<SimSettings>, key?: string) => setCfg({ sim: { ...cfg.sim, ...patch } }, key);
+  const setCfg = (patch: Partial<PlcConfig>, key?: string) => {
+    const p = useStore.getState().project;
+    const cur = p.plc ?? defaultConfig();
+    commit({ ...p, plc: { ...cur, ...patch } }, key);
+  };
+  const setSim = (patch: Partial<SimSettings>, key?: string) => {
+    const p = useStore.getState().project;
+    const cur = p.plc ?? defaultConfig();
+    commit({ ...p, plc: { ...cur, sim: { ...cur.sim, ...patch } } }, key);
+  };
 
   // 소스 편집은 로컬 상태 → 0.4초 후 반영 (매 키 입력마다 파싱하지 않도록)
   const [src, setSrc] = useState(cfg.source);
   const [comments, setComments] = useState(cfg.comments);
   const [showComments, setShowComments] = useState(!!cfg.comments);
+  const latestText = useRef({ projectId: project.id, src, comments, committedSrc: cfg.source, committedComments: cfg.comments });
+  latestText.current = { projectId: project.id, src, comments, committedSrc: cfg.source, committedComments: cfg.comments };
   useEffect(() => setSrc(cfg.source), [cfg.source]);
   useEffect(() => setComments(cfg.comments), [cfg.comments]);
   useEffect(() => {
@@ -57,6 +67,18 @@ export function PlcPanel() {
     const h = setTimeout(() => setCfg({ source: src, comments }, 'plc-source'), 400);
     return () => clearTimeout(h);
   }, [src, comments]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(
+    () => () => {
+      const t = latestText.current;
+      if (t.src !== t.committedSrc || t.comments !== t.committedComments) {
+        const p = useStore.getState().project;
+        if (p.id !== t.projectId) return;
+        const cur = p.plc ?? defaultConfig();
+        commit({ ...p, plc: { ...cur, source: t.src, comments: t.comments } }, 'plc-source');
+      }
+    },
+    [], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const commentMap = useMemo(() => parseDeviceComments(cfg.comments, cfg.dialect), [cfg.comments, cfg.dialect]);
   const prog: ParsedProgram = useMemo(() => parseProgram(cfg.source, cfg.dialect, commentMap), [cfg.source, cfg.dialect, commentMap]);
@@ -130,8 +152,9 @@ export function PlcPanel() {
     const dialect = /\.(st|scl)$/i.test(f.name) ? 'st' : /\.(awl|stl)$/i.test(f.name) ? 'siemens' : detectDialect(r.text);
     const parsed = parseProgram(r.text, dialect);
     // 새 프로그램: 이전 프로그램의 디바이스 코멘트는 비운다
-    const asLadder = cfg.view === 'ladder' && (dialect === 'mitsubishi' || dialect === 'ls');
-    setCfg({ dialect, source: r.text, comments: '', sim: { ...defaultSimSettings(), duration: sim.duration, scanTime: sim.scanTime, watch: defaultWatch(parsed), stimuli: suggestStimuli(parsed), stepDevice: defaultStepDevice(parsed) }, view: asLadder ? 'ladder' : 'text', ladder: asLadder ? ilToLadder(r.text, dialect as LdDialect).ladder : undefined });
+    const cur = useStore.getState().project.plc ?? defaultConfig();
+    const asLadder = cur.view === 'ladder' && (dialect === 'mitsubishi' || dialect === 'ls');
+    setCfg({ dialect, source: r.text, comments: '', sim: { ...defaultSimSettings(), duration: cur.sim.duration, scanTime: cur.sim.scanTime, watch: defaultWatch(parsed), stimuli: suggestStimuli(parsed), stepDevice: defaultStepDevice(parsed) }, view: asLadder ? 'ladder' : 'text', ladder: asLadder ? ilToLadder(r.text, dialect as LdDialect).ladder : undefined });
     toast(
       tr(`${f.name} 불러옴 (${dialectName(dialect)}): 명령 ${parsed.size}개, 디바이스 ${parsed.devices.length}개`, `Loaded ${f.name} (${dialectName(dialect)}): ${parsed.size} instructions`),
       parsed.size ? 'ok' : 'warn',
@@ -143,9 +166,10 @@ export function PlcPanel() {
     if (!f) return;
     const r = await readProgramFile(f);
     if (!r) return;
+    const dialect = (useStore.getState().project.plc ?? defaultConfig()).dialect;
     setCfg({ comments: r.text });
     setShowComments(true);
-    toast(tr(`디바이스 코멘트 ${parseDeviceComments(r.text, cfg.dialect).size}개를 불러왔습니다`, 'Device comments loaded'), 'ok');
+    toast(tr(`디바이스 코멘트 ${parseDeviceComments(r.text, dialect).size}개를 불러왔습니다`, 'Device comments loaded'), 'ok');
   };
 
   const autoSetup = () => {
@@ -154,7 +178,11 @@ export function PlcPanel() {
   };
 
   const run = () => {
-    if (errors.length) {
+    const activeComments = comments === cfg.comments ? commentMap : parseDeviceComments(comments, cfg.dialect);
+    const activeProg = src === cfg.source && comments === cfg.comments ? prog : parseProgram(src, cfg.dialect, activeComments);
+    const activeErrors = activeProg.messages.filter((m) => m.severity === 'error');
+    if (activeErrors.length) {
+      if (src !== cfg.source || comments !== cfg.comments) setCfg({ source: src, comments }, 'plc-source');
       toast(tr('프로그램 오류를 먼저 수정하세요', 'Fix program errors first'), 'error');
       return;
     }
@@ -163,11 +191,11 @@ export function PlcPanel() {
       return;
     }
     try {
-      const res = runSimulation(prog, sim);
+      const res = runSimulation(activeProg, sim);
       setResult(res);
       const base = useStore.getState().project;
       // 기존 차트와 겹치는 디바이스가 없으면 (다른 설비의 차트) 새 차트로 시작
-      const watched = new Set([...sim.watch, ...prog.devices.filter((d) => sim.watch.includes(d.name)).map((d) => d.address ?? '')]);
+      const watched = new Set([...sim.watch, ...activeProg.devices.filter((d) => sim.watch.includes(d.name)).map((d) => d.address ?? '')]);
       const overlap = base.signals.some((s) => watched.has(s.address));
       const fresh = !keepExisting || !overlap;
       const start = fresh
@@ -180,8 +208,9 @@ export function PlcPanel() {
             meta: overlap ? base.meta : { ...base.meta, title: tr('PLC 시뮬레이션 타임차트', 'PLC simulation timing chart'), machine: '', drawingNo: '', description: '' },
           }
         : base;
-      const next = applySimulation(start, prog, sim, res, { keepExisting: !fresh });
-      commit({ ...next, plc: { ...cfg, source: src, comments } });
+      const next = applySimulation(start, activeProg, sim, res, { keepExisting: !fresh });
+      const curPlc = base.plc ?? defaultConfig();
+      commit({ ...next, plc: { ...curPlc, source: src, comments } });
       setTimeout(() => useStore.getState().fitZoom(), 0);
       setTab('editor');
       toast(tr(`시뮬레이션 완료: ${res.scans.toLocaleString()} 스캔, ${res.runMs.toFixed(0)}ms`, `Simulated ${res.scans.toLocaleString()} scans in ${res.runMs.toFixed(0)}ms`), res.warnings.length ? 'warn' : 'ok');

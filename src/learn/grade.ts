@@ -29,9 +29,9 @@ interface Level {
   edges: { t: number; v: 0 | 1 }[];
 }
 
-/** 차트 끝 가까이(눈금 한 칸 안)의 변화는 "끝까지 켜져 있음"을 그리다 생긴 것이므로 보지 않는다 */
-function levels(sig: Signal, duration: number, tol: number): Level {
-  const pts = effectivePoints(sig, duration).filter((p) => p.t < duration - tol - 1e-6 || p.t === 0);
+/** 파형의 시작 값과 차트 끝(duration) 이전의 전환 목록 */
+function levels(sig: Signal, duration: number): Level {
+  const pts = effectivePoints(sig, duration).filter((p) => p.t < duration - 1e-6 || p.t === 0);
   const bit = (v: unknown): 0 | 1 => (v === 1 || v === '1' ? 1 : 0);
   const initial = bit(pts[0]?.v ?? 0);
   const edges: Level['edges'] = [];
@@ -56,8 +56,12 @@ export function gradeSignal(user: Signal | undefined, answer: Signal, duration: 
   const key = sigKey(answer);
   const name = answer.address ? `${answer.address} ${answer.name}` : answer.name;
   if (!user) return { key, name, ok: false, message: '이 신호 줄이 없습니다. 지웠다면 "처음부터 다시"를 누르세요.' };
-  const a = levels(answer, duration, tol);
-  const u = levels(user, duration, tol);
+  const a = levels(answer, duration);
+  const u = levels(user, duration);
+  // 정답이 끝까지 ON 일 때 사용자가 차트 끝(허용 오차 안)에서 끈 것은 "끝까지 ON" 으로 인정
+  const aEnd = a.edges.length ? a.edges[a.edges.length - 1].v : a.initial;
+  const uLast = u.edges[u.edges.length - 1];
+  if (aEnd === 1 && uLast && uLast.v === 0 && uLast.t >= duration - tol - 1e-6) u.edges.pop();
   if (a.initial !== u.initial) return { key, name, ok: false, message: `시작할 때(0초) ${onOff(a.initial)} 이어야 합니다. 지금은 ${onOff(u.initial)} 입니다.` };
   if (a.edges.length !== u.edges.length) {
     const onA = a.edges.filter((e) => e.v === 1).length + (a.initial ? 1 : 0);

@@ -57,19 +57,23 @@ export function parseStl(text: string): StlParseResult {
       s = s.slice(e + 2);
       inBlockComment = false;
     }
-    const bs = s.indexOf('(*');
-    if (bs >= 0) {
-      const be = s.indexOf('*)', bs);
+    let comment = '';
+    for (;;) {
+      const bs = s.indexOf('(*');
+      const sl = s.indexOf('//');
+      if (sl >= 0 && (bs < 0 || sl < bs)) {
+        comment = s.slice(sl + 2).trim();
+        s = s.slice(0, sl);
+        break;
+      }
+      if (bs < 0) break;
+      const be = s.indexOf('*)', bs + 2);
       if (be < 0) {
         inBlockComment = true;
         s = s.slice(0, bs);
-      } else s = s.slice(0, bs) + s.slice(be + 2);
-    }
-    let comment = '';
-    const sl = s.indexOf('//');
-    if (sl >= 0) {
-      comment = s.slice(sl + 2).trim();
-      s = s.slice(0, sl);
+        break;
+      }
+      s = s.slice(0, bs) + ' ' + s.slice(be + 2);
     }
     s = s.replace(/;\s*$/, '').trim();
     if (!s) return;
@@ -103,7 +107,7 @@ export function parseStl(text: string): StlParseResult {
       else if (rest.startsWith('"')) args = [rest.replace(/^"(.*)"$/, '$1')];
       else args = [normDevice(rest.replace(/^%/, '').replace(/^#/, ''), 'siemens')];
     }
-    if (['A', 'AN', 'O', 'ON', 'X', 'XN', '=', 'S', 'R', 'FP', 'FN', 'L', 'T', 'SD', 'SE', 'SP', 'SS', 'SF', 'CU', 'CD', 'JU', 'JC', 'JCN'].includes(op) && !args.length) {
+    if (['A', 'AN', 'O', 'ON', 'X', 'XN', '=', 'S', 'R', 'FP', 'FN', 'L', 'T', 'SD', 'SE', 'SP', 'SS', 'SF', 'CU', 'CD', 'JU', 'JC', 'JCN', 'JMP'].includes(op) && !args.length) {
       if (op === 'O') {
         instrs.push({ op: 'O_', args: [], line: lineNo, text: raw.trim() });
         return;

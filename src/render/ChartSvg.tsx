@@ -48,7 +48,7 @@ export function ChartSvg({ project, ...o }: ChartSvgOptions & { project: Project
   const g = chartGeometry(project, o);
   const t0 = o.t0 ?? 0;
   const t1 = o.t1 ?? project.settings.duration;
-  const waveW = (t1 - t0) * g.px;
+  const waveW = Math.max(t1 - t0, 1e-6) * g.px;
   const idp = o.idp ?? 'c';
   const top = g.titleH;
   return (

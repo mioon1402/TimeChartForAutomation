@@ -163,7 +163,7 @@ const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();
 
 export function moveItem<T>(list: T[], i: number, dir: -1 | 1): T[] {
   const j = i + dir;
-  if (i < 0 || j < 0 || j >= list.length) return list;
+  if (i < 0 || i >= list.length || j < 0 || j >= list.length) return list;
   const out = [...list];
   [out[i], out[j]] = [out[j], out[i]];
   return out;
@@ -311,6 +311,7 @@ export function editDevices(spec: SeqSpec, edits: CellEdit[]): EditResult {
   const warnings: string[] = [];
   let devices = [...spec.devices];
   for (const [row, cells] of byRow(edits)) {
+    if (row < 0) continue;
     if (row < devices.length) {
       let d = devices[row];
       for (const col of DEV_COLS) if (cells.has(col)) d = setDeviceCell(d, col, cells.get(col)!, warnings, devices);
@@ -511,6 +512,7 @@ export function editActions(spec: SeqSpec, edits: CellEdit[]): EditResult {
   const warnings: string[] = [];
   let s = spec;
   for (const [row, cells] of byRow(edits)) {
+    if (row < 0) continue;
     if (row >= s.actions.length) {
       const r = actionFromRecord(s, { dev: cells.get('dev'), mot: cells.get('mot'), time: cells.get('time'), start: cells.get('start') }, s.actions.length, notes, warnings);
       if (r) s = { ...r.spec, actions: [...r.spec.actions, r.action] };
@@ -562,7 +564,9 @@ export function duplicateAction(spec: SeqSpec, row: number): SeqSpec {
   const a = spec.actions[row];
   if (!a) return spec;
   const actions = [...spec.actions];
-  actions.splice(row + 1, 0, newAction({ ...a, id: undefined }));
+  const copy: Partial<SeqAction> = { ...a };
+  delete copy.id;
+  actions.splice(row + 1, 0, newAction(copy));
   return { ...spec, actions };
 }
 

@@ -18,7 +18,7 @@ const ARITY: Record<string, number> = {
   OUT: 1, 'OUT NOT': 1, OUTP: 1, OUTN: 1, SET: 1, RST: 1, FF: 1,
   TON: 2, TOFF: 2, TMR: 2, TMON: 2, TRTG: 2, CTU: 2, CTD: 2,
   MCS: 1, MCSCLR: 1, JMP: 1, LABEL: 1, CALL: 1, SBRT: 1,
-  MOV: 2, MOVP: 2, DMOV: 2, DMOVP: 2, FMOV: 3, FMOVP: 3,
+  MOV: 2, MOVP: 2, DMOV: 2, DMOVP: 2, FMOV: 3, FMOVP: 3, ZRST: 2, ZRSTP: 2,
   INC: 1, INCP: 1, DEC: 1, DECP: 1, DINC: 1, DINCP: 1, DDEC: 1, DDECP: 1,
   ADD: 3, ADDP: 3, SUB: 3, SUBP: 3, MUL: 3, MULP: 3, DIV: 3, DIVP: 3,
   DADD: 3, DADDP: 3, DSUB: 3, DSUBP: 3, DMUL: 3, DMULP: 3, DDIV: 3, DDIVP: 3,
@@ -29,11 +29,11 @@ const ARITY: Record<string, number> = {
 const FIRST_IS_DEVICE = new Set([
   'LOAD', 'LOAD NOT', 'LOADP', 'LOADN', 'AND', 'AND NOT', 'ANDP', 'ANDN', 'OR', 'OR NOT', 'ORP', 'ORN',
   'OUT', 'OUT NOT', 'OUTP', 'OUTN', 'SET', 'RST', 'FF', 'TON', 'TOFF', 'TMR', 'TMON', 'TRTG', 'CTU', 'CTD',
-  'INC', 'INCP', 'DEC', 'DECP', 'DINC', 'DINCP', 'DDEC', 'DDECP', 'BSET', 'BSETP', 'BRST', 'BRSTP',
+  'INC', 'INCP', 'DEC', 'DECP', 'DINC', 'DINCP', 'DDEC', 'DDECP', 'BSET', 'BSETP', 'BRST', 'BRSTP', 'ZRST', 'ZRSTP',
 ]);
 
 /** 결과를 디바이스에 쓰는 명령: 해당 위치 오퍼랜드는 디바이스여야 함 */
-const DEST_INDEX: Record<string, number> = { MOV: 1, MOVP: 1, DMOV: 1, DMOVP: 1, FMOV: 1, FMOVP: 1 };
+const DEST_INDEX: Record<string, number> = { MOV: 1, MOVP: 1, DMOV: 1, DMOVP: 1, FMOV: 1, FMOVP: 1, ZRST: 1, ZRSTP: 1 };
 for (const k of ['ADD', 'SUB', 'MUL', 'DIV', 'DADD', 'DSUB', 'DMUL', 'DDIV']) {
   DEST_INDEX[k] = 2;
   DEST_INDEX[k + 'P'] = 2;
@@ -51,7 +51,7 @@ const CMP_SYM = /^(D|R|L|\$)?(=|<>|>=|<=|>|<)$/;
 
 export function isLsMnemonic(t: string): boolean {
   const u = t.toUpperCase();
-  return u in ARITY || OTHER_OPS.has(u) || CMP_RE.test(u);
+  return Object.hasOwn(ARITY, u) || OTHER_OPS.has(u) || CMP_RE.test(u);
 }
 
 /** XGK 디바이스: P00020, M0010F, T0000, D00100.3, ZR100, U01.02, _ON */

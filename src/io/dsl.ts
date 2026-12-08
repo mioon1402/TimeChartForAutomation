@@ -254,9 +254,13 @@ export function parseDsl(text: string, base?: Project): DslResult {
       const key = meta[1];
       const val = meta[2].trim();
       if ((META_KEYS as string[]).includes(key)) (p.meta as unknown as Record<string, string>)[key] = val;
-      else if (key === 'duration') p.settings.duration = timeOf(val, ln, errors) || p.settings.duration;
-      else if (key === 'grid') p.settings.grid = timeOf(val, ln, errors) || p.settings.grid;
-      else if (key === 'unit') p.settings.timeUnit = val === 's' || val === 'min' || val === 'h' || val === 'auto' ? val : 'ms';
+      else if (key === 'duration') {
+        const d = timeOf(val, ln, errors);
+        if (d > 0) p.settings.duration = d;
+      } else if (key === 'grid') {
+        const g = timeOf(val, ln, errors);
+        if (g > 0) p.settings.grid = g;
+      } else if (key === 'unit') p.settings.timeUnit = val === 's' || val === 'min' || val === 'h' || val === 'auto' ? val : 'ms';
       else errors.push({ line: ln, message: `알 수 없는 설정 "${key}"` });
       return;
     }
@@ -303,17 +307,19 @@ export function parseDsl(text: string, base?: Project): DslResult {
               case 'off':
                 sig.offLabel = v;
                 break;
-              case 'ramp':
-                sig.defaultRamp = timeOf(v, ln, errors);
+              case 'ramp': {
+                const r = timeOf(v, ln, errors);
+                if (r >= 0) sig.defaultRamp = r;
                 break;
+              }
               case 'height':
-                sig.heightScale = n || 1;
+                sig.heightScale = Number.isFinite(n) && n > 0 ? Math.min(n, 5) : 1;
                 break;
               case 'min':
-                sig.analogMin = n;
+                if (Number.isFinite(n)) sig.analogMin = n;
                 break;
               case 'max':
-                sig.analogMax = n;
+                if (Number.isFinite(n)) sig.analogMax = n;
                 break;
               case 'unit':
                 sig.unit = v;
@@ -321,11 +327,13 @@ export function parseDsl(text: string, base?: Project): DslResult {
               case 'color':
                 sig.color = v;
                 break;
-              case 'period':
-                sig.clockPeriod = timeOf(v, ln, errors);
+              case 'period': {
+                const per = timeOf(v, ln, errors);
+                if (per > 0) sig.clockPeriod = per;
                 break;
+              }
               case 'duty':
-                sig.clockDuty = n;
+                if (Number.isFinite(n) && n > 0 && n < 1) sig.clockDuty = n;
                 break;
               case 'phase':
                 sig.clockPhase = timeOf(v, ln, errors);

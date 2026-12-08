@@ -1,5 +1,6 @@
 import type { CableMethod, CableSpec, Circuit, Part, PartType, Wire } from './types';
-import { BUS_PHASES, circuitWires, loadRating, panelSize, partKindName, partPins, pinPositions, PARTS, POLE_IDENTITY } from './parts';
+import { BUS_PHASES, circuitWires, loadRating, panelSize, partKindName, partPins, pinPositions, PARTS, POLE_IDENTITY, POLE_SYSTEM } from './parts';
+import { onWireInterior } from './netlist';
 
 export { loadRating };
 import { CircuitModel, runScenario, type CircuitSim, type Conductor } from './engine';
@@ -226,11 +227,13 @@ const UTILITY_XR = 10;
  *  - 한전 계통: 단락 용량 Ssc = √3 × kV × kA, Z = V2² / Ssc (X/R = 10)
  */
 export function trImpedance(t: Part, v2ll: number, utility: Part | null): { tr: [number, number]; utility: [number, number] } {
-  const s = Math.max(1, t.kva ?? 500) * 1000;
-  const zt = ((t.z ?? 5) / 100) * ((v2ll * v2ll) / s);
-  const xr = t.xr ?? 5;
+  const s = Math.max(1, t.kva && t.kva > 0 ? t.kva : 500) * 1000;
+  const zt = ((t.z && t.z > 0 ? t.z : 5) / 100) * ((v2ll * v2ll) / s);
+  const xr = t.xr !== undefined && t.xr >= 0 ? t.xr : 5;
   const rt = zt / Math.sqrt(1 + xr * xr);
-  const ssc = Math.sqrt(3) * (utility?.kv ?? 22.9) * 1000 * (utility?.ka ?? 12.5) * 1000;
+  const kv = utility?.kv && utility.kv > 0 ? utility.kv : 22.9;
+  const ka = utility?.ka && utility.ka > 0 ? utility.ka : 12.5;
+  const ssc = Math.sqrt(3) * kv * 1000 * ka * 1000;
   const zu = (v2ll * v2ll) / ssc;
   const ru = zu / Math.sqrt(1 + UTILITY_XR * UTILITY_XR);
   return { tr: [rt, rt * xr], utility: [ru, ru * UTILITY_XR] };
@@ -246,7 +249,8 @@ export function breakerAmps(p: Part): number | null {
   if (!BREAKER.has(p.type)) return null;
   if (p.amps && p.amps > 0) return p.amps;
   const m = /(\d+(?:\.\d+)?)\s*A\b/i.exec(p.spec ?? '');
-  return m ? Number(m[1]) : null;
+  const v = m ? Number(m[1]) : 0;
+  return v > 0 ? v : null;
 }
 
 export function isBreaker(p: Part): boolean {
@@ -286,6 +290,8 @@ interface LoadDef {
   part: Part;
   nodes: number[];
   three: boolean;
+  /** 6단자 전동기 (권선 U1-U2, V1-V2, W1-W2) */
+  six?: boolean;
   /** 한 갈래의 어드미턴스 */
   y: C;
   /** 전원이 정상일 때 단자 사이 전압 (전압강하의 기준) */
@@ -428,18 +434,33 @@ export class PowerModel {
     const cuts = new Map<string, number[]>();
     for (const w of wires) {
       const horiz = w.a[1] === w.b[1];
-      const lo = horiz ? Math.min(w.a[0], w.b[0]) : Math.min(w.a[1], w.b[1]);
-      const hi = horiz ? Math.max(w.a[0], w.b[0]) : Math.max(w.a[1], w.b[1]);
-      const fixed = horiz ? w.a[1] : w.a[0];
+      const vert = w.a[0] === w.b[0];
       const list = [node(w.a), node(w.b)];
-      for (const { p, i } of all) {
-        if (horiz ? p[1] === fixed && p[0] > lo && p[0] < hi : p[0] === fixed && p[1] > lo && p[1] < hi) {
-          list.push(i);
-          onInterior.add(i);
+      if (horiz || vert) {
+        const lo = horiz ? Math.min(w.a[0], w.b[0]) : Math.min(w.a[1], w.b[1]);
+        const hi = horiz ? Math.max(w.a[0], w.b[0]) : Math.max(w.a[1], w.b[1]);
+        const fixed = horiz ? w.a[1] : w.a[0];
+        for (const { p, i } of all) {
+          if (horiz ? p[1] === fixed && p[0] > lo && p[0] < hi : p[0] === fixed && p[1] > lo && p[1] < hi) {
+            list.push(i);
+            onInterior.add(i);
+          }
         }
+        const pos = (i: number) => (horiz ? this.pts[i][0] : this.pts[i][1]);
+        cuts.set(w.id, list.sort((x, y) => pos(x) - pos(y)));
+      } else {
+        const [ax, ay] = w.a;
+        const dx = w.b[0] - ax;
+        const dy = w.b[1] - ay;
+        for (const { p, i } of all) {
+          if (onWireInterior(w, p[0], p[1])) {
+            list.push(i);
+            onInterior.add(i);
+          }
+        }
+        const pos = (i: number) => (this.pts[i][0] - ax) * dx + (this.pts[i][1] - ay) * dy;
+        cuts.set(w.id, list.sort((x, y) => pos(x) - pos(y)));
       }
-      const pos = (i: number) => (horiz ? this.pts[i][0] : this.pts[i][1]);
-      cuts.set(w.id, list.sort((x, y) => pos(x) - pos(y)));
     }
     // 부스바 막대 위의 점 (탭 자리) 은 '분기점' 대신 그 부스바 이름 + 상
     for (const w of wires) {
@@ -541,8 +562,9 @@ export class PowerModel {
       if (!def.load || p.type === 'r_motor2s' || p.type === 'r_motor1') continue;
       const rating = loadRating(p);
       if (!rating) continue;
+      const six = p.type === 'r_motor6';
       const three = THREE.has(p.type);
-      const idx = three ? [0, 1, 2] : def.selfCoil ?? def.loadPins ?? [0, 1];
+      const idx = six ? [0, 1, 2, 3, 4, 5] : three ? [0, 1, 2] : def.selfCoil ?? def.loadPins ?? [0, 1];
       const nodes = idx.map((i) => pinNode.get(`${p.id}:${i}`)!);
       if (nodes.some((n) => n === undefined)) continue;
       let vSup = three ? this.vll : hasAc ? this.sys.v1 : 24;
@@ -555,7 +577,7 @@ export class PowerModel {
         let between = 0;
         for (const a of A) {
           for (const b of B) {
-            if (a === b || !this.phasor[a] || !this.phasor[b]) continue;
+            if (a === b || !this.phasor[a] || !this.phasor[b] || POLE_SYSTEM[a] !== POLE_SYSTEM[b] || POLE_SYSTEM[a] === 'pe' || POLE_SYSTEM[a] === 'hv') continue;
             const v = cabs(csub(this.phasor[a], this.phasor[b]));
             if (a === 'N' || b === 'N' || a === '0V' || b === '0V' || a === 'X2' || b === 'X2') toNeutral = Math.max(toNeutral, v);
             else between = Math.max(between, v);
@@ -564,10 +586,10 @@ export class PowerModel {
         if (toNeutral > 0 || between > 0) vSup = vConn = toNeutral > 0 ? toNeutral : between;
       }
       const vRated = p.volt && p.volt > 0 ? p.volt : vSup;
-      // S = V²/|Z| (3상 Y 는 선간 전압으로), 뒤진 역률이면 유도성
-      const yAbs = rating.va / (vRated * vRated);
+      // S = V²/|Z| (3상 Y 는 선간 전압으로, 6단자 전동기는 Δ 정격 권선 3개), 뒤진 역률이면 유도성
+      const yAbs = (six ? rating.va / 3 : rating.va) / (vRated * vRated);
       const sin = Math.sqrt(Math.max(0, 1 - rating.pf * rating.pf));
-      this.loads.push({ part: p, nodes, three, y: [yAbs * rating.pf, -yAbs * sin], vSup, vConn, rating });
+      this.loads.push({ part: p, nodes, three, ...(six ? { six: true } : {}), y: [yAbs * rating.pf, -yAbs * sin], vSup, vConn, rating });
     }
     this.buildPaths();
   }
@@ -638,7 +660,18 @@ export class PowerModel {
     }
     // N · PE · 0V 쪽에서 거슬러 오는 길은 차단기 판정에 쓰지 않도록 상 (L · +24V) 에서 먼저 퍼진다
     const neutralSide = (s: Src) => Number(s.pole === 'N' || s.pole === 'PE' || s.pole === '0V' || s.pole === 'X2');
-    const order = [...this.srcs, ...this.trs.flatMap((t) => this.trSources(t)), ...this.ctrs.flatMap((t): Src[] => [{ node: t.x[0], pole: 'X1' }, { node: t.x[1], pole: 'X2' }])].sort((a, b) => neutralSide(a) - neutralSide(b));
+    const order = [
+      ...this.srcs,
+      ...this.trs.flatMap((t) => this.trSources(t)),
+      ...this.ctrs.flatMap((t): Src[] => [
+        { node: t.x[0], pole: 'X1' },
+        { node: t.x[1], pole: 'X2' },
+      ]),
+      ...this.smps.flatMap((s): Src[] => [
+        { node: s.p, pole: '+24V' },
+        { node: s.m, pole: '0V' },
+      ]),
+    ].sort((a, b) => neutralSide(a) - neutralSide(b));
     const queue: number[] = [];
     for (const s of order) {
       if (this.depth[s.node] !== Infinity) continue;
@@ -822,10 +855,17 @@ export class PowerModel {
       els.push({ a, b, y: cinv(z) });
     });
     const loadEl: number[][] = [];
+    const SIX_WINDINGS: readonly [number, number][] = [
+      [0, 4],
+      [1, 5],
+      [2, 3],
+    ];
     let star = n;
     for (const l of this.loads) {
       const roots = l.nodes.map(find);
-      if (l.three) {
+      if (l.six) {
+        loadEl.push(SIX_WINDINGS.map(([ia, ib]) => (roots[ia] !== roots[ib] ? els.push({ a: roots[ia], b: roots[ib], y: l.y }) - 1 : -1)));
+      } else if (l.three) {
         const s = star++;
         loadEl.push(roots.map((r) => els.push({ a: r, b: s, y: l.y }) - 1));
       } else if (roots[0] !== roots[1]) loadEl.push([els.push({ a: roots[0], b: roots[1], y: l.y }) - 1]);
@@ -887,19 +927,29 @@ export class PowerModel {
       }
       let iMax = 0;
       let p = 0;
+      let qSum = 0;
       el.forEach((ei, k) => {
+        if (ei < 0) return;
         const e = els[ei];
         const dv = csub(V(e.a), V(e.b));
         const cur = cmul(dv, e.y);
         iMax = Math.max(iMax, cabs(cur));
         p += dv[0] * cur[0] + dv[1] * cur[1];
-        const nd = l.nodes[k];
-        demand[nd] = cadd(demand[nd], cur);
-        if (!l.three) demand[l.nodes[1]] = csub(demand[l.nodes[1]], cur);
+        qSum += dv[1] * cur[0] - dv[0] * cur[1];
+        if (l.six) {
+          const [ia, ib] = SIX_WINDINGS[k];
+          demand[l.nodes[ia]] = cadd(demand[l.nodes[ia]], cur);
+          demand[l.nodes[ib]] = csub(demand[l.nodes[ib]], cur);
+        } else {
+          const nd = l.nodes[k];
+          demand[nd] = cadd(demand[nd], cur);
+          if (!l.three) demand[l.nodes[1]] = csub(demand[l.nodes[1]], cur);
+        }
       });
       const tv = l.nodes.map((nd) => V(find(nd)));
       const v = l.three ? (cabs(csub(tv[0], tv[1])) + cabs(csub(tv[1], tv[2])) + cabs(csub(tv[2], tv[0]))) / 3 : cabs(csub(tv[0], tv[1]));
-      out.loads.set(l.part.id, { v, i: iMax, p });
+      const i = l.six ? (v > 1e-6 ? Math.hypot(p, qSum) / (Math.sqrt(3) * v) : iMax) : iMax;
+      out.loads.set(l.part.id, { v, i, p });
     });
     for (const { t, e } of ctrEl) {
       const cur = cmul(csub(V(els[e].a), V(els[e].b)), els[e].y);
@@ -969,7 +1019,8 @@ export class PowerModel {
       for (const t of trOn) {
         const i2 = t.x.map((nd) => (rootPole.has(nd) ? sub[nd] : ([0, 0] as C)));
         out.trI.set(t.part.id, i2);
-        const ratio = this.vll / (1000 * (t.part.kv ?? this.utility?.kv ?? 22.9));
+        const kv1 = t.part.kv && t.part.kv > 0 ? t.part.kv : this.utility?.kv && this.utility.kv > 0 ? this.utility.kv : 22.9;
+        const ratio = this.vll / (1000 * kv1);
         t.h.forEach((nd, k) => (dem2[nd] = cadd(dem2[nd], [i2[k][0] * ratio, i2[k][1] * ratio])));
       }
       ({ sub, flow } = accumulate(dem2));
@@ -1355,10 +1406,11 @@ export function analyzePower(c: Circuit, model: CircuitModel = new CircuitModel(
     }
   }
   const transformers: TransformerRow[] = pm.trs.map((t) => {
-    const kva = t.part.kva ?? 500;
-    const kv1 = t.part.kv ?? pm.utility?.kv ?? 22.9;
+    const kva = t.part.kva && t.part.kva > 0 ? t.part.kva : 500;
+    const kv1 = t.part.kv && t.part.kv > 0 ? t.part.kv : pm.utility?.kv && pm.utility.kv > 0 ? pm.utility.kv : 22.9;
     const mx = trMax.get(t.part.id) ?? { s: 0, i: 0, reg: 0 };
     const z = trZ.get(t.part.id)!;
+    const zMag = cabs(z);
     return {
       partId: t.part.id,
       tag: t.part.tag,
@@ -1371,7 +1423,7 @@ export function analyzePower(c: Circuit, model: CircuitModel = new CircuitModel(
       i2: r1(mx.i),
       i1: r2((mx.i * pm.vll) / (kv1 * 1000)),
       reg: r2(mx.reg),
-      isc: r2(pm.vll / Math.sqrt(3) / cabs(z) / 1000),
+      isc: zMag > 0 ? r2(pm.vll / Math.sqrt(3) / zMag / 1000) : 0,
     };
   });
   for (const t of transformers) {

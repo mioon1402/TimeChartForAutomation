@@ -186,6 +186,7 @@ export function Field({ label, children, hint, wide }: { label: string; children
 /** 포커스를 잃거나 Enter 에서 커밋하는 텍스트 입력 */
 export function TextInput({ value, onChange, placeholder, mono, onCommitKey, autoFocus, className }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; onCommitKey?: string; autoFocus?: boolean; className?: string }) {
   const [v, setV] = useState(value);
+  const skipBlur = useRef(false);
   useEffect(() => setV(value), [value]);
   const commit = () => {
     if (v !== value) onChange(v);
@@ -198,13 +199,21 @@ export function TextInput({ value, onChange, placeholder, mono, onCommitKey, aut
       autoFocus={autoFocus}
       data-commit={onCommitKey}
       onChange={(e) => setV(e.target.value)}
-      onBlur={commit}
+      onBlur={() => {
+        if (skipBlur.current) {
+          skipBlur.current = false;
+          return;
+        }
+        commit();
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
+          skipBlur.current = true;
           commit();
           (e.target as HTMLInputElement).blur();
         }
         if (e.key === 'Escape') {
+          skipBlur.current = true;
           setV(value);
           (e.target as HTMLInputElement).blur();
         }
@@ -348,11 +357,13 @@ const usePrompt = create<PromptState>((set) => ({ req: null, set: (req) => set({
 
 /** window.prompt 대체 (비동기) */
 export function askText(title: string, label: string, value = '', multiline = false): Promise<string | null> {
+  usePrompt.getState().req?.resolve(null);
   return new Promise((resolve) => usePrompt.getState().set({ title, label, value, resolve, multiline }));
 }
 
 /** window.confirm 대체 (비동기) - 일부 내장 뷰어는 confirm() 을 막는다 */
 export function askConfirm(title: string, message: string, okLabel?: string): Promise<boolean> {
+  usePrompt.getState().req?.resolve(null);
   return new Promise((resolve) => usePrompt.getState().set({ title, label: message, value: '', confirm: true, okLabel, resolve: (v) => resolve(v !== null) }));
 }
 

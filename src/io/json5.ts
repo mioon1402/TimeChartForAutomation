@@ -26,10 +26,13 @@ export function parseLooseJson(src: string): unknown {
     while (i < n && src[i] !== q) {
       if (src[i] === '\\') {
         i++;
+        if (i >= n) err('문자열이 닫히지 않았습니다');
         const c = src[i];
         const map: Record<string, string> = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f', '0': '\0' };
         if (c === 'u') {
-          out += String.fromCharCode(parseInt(src.slice(i + 1, i + 5), 16));
+          const hex = src.slice(i + 1, i + 5);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) err(`잘못된 유니코드 이스케이프 '\\u${hex}'`);
+          out += String.fromCharCode(parseInt(hex, 16));
           i += 4;
         } else out += map[c] ?? c;
         i++;
@@ -45,55 +48,61 @@ export function parseLooseJson(src: string): unknown {
     i += m![0].length;
     return m![0];
   };
+  let depth = 0;
   const value = (): unknown => {
-    ws();
-    const c = src[i];
-    if (c === '{') {
-      i++;
-      const obj: Record<string, unknown> = {};
+    if (++depth > 128) err('중첩 깊이가 너무 깊습니다');
+    try {
       ws();
-      while (src[i] !== '}') {
-        ws();
-        const key = src[i] === '"' || src[i] === "'" ? str(src[i]) : ident();
-        ws();
-        if (src[i] !== ':') err("':' 가 필요합니다");
+      const c = src[i];
+      if (c === '{') {
         i++;
-        obj[key] = value();
+        const obj: Record<string, unknown> = {};
         ws();
-        if (src[i] === ',') {
-          i++;
+        while (src[i] !== '}') {
           ws();
-        } else if (src[i] !== '}') err("',' 또는 '}' 가 필요합니다");
+          const key = src[i] === '"' || src[i] === "'" ? str(src[i]) : ident();
+          ws();
+          if (src[i] !== ':') err("':' 가 필요합니다");
+          i++;
+          obj[key] = value();
+          ws();
+          if (src[i] === ',') {
+            i++;
+            ws();
+          } else if (src[i] !== '}') err("',' 또는 '}' 가 필요합니다");
+        }
+        i++;
+        return obj;
       }
-      i++;
-      return obj;
-    }
-    if (c === '[') {
-      i++;
-      const arr: unknown[] = [];
-      ws();
-      while (src[i] !== ']') {
-        arr.push(value());
+      if (c === '[') {
+        i++;
+        const arr: unknown[] = [];
         ws();
-        if (src[i] === ',') {
-          i++;
+        while (src[i] !== ']') {
+          arr.push(value());
           ws();
-        } else if (src[i] !== ']') err("',' 또는 ']' 가 필요합니다");
+          if (src[i] === ',') {
+            i++;
+            ws();
+          } else if (src[i] !== ']') err("',' 또는 ']' 가 필요합니다");
+        }
+        i++;
+        return arr;
       }
-      i++;
-      return arr;
+      if (c === '"' || c === "'") return str(c);
+      const num = /^[-+]?(0x[0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)/.exec(src.slice(i, i + 64));
+      if (num) {
+        i += num[0].length;
+        return num[1].startsWith('0x') ? parseInt(num[0], 16) : parseFloat(num[0]);
+      }
+      const id = ident();
+      if (id === 'true') return true;
+      if (id === 'false') return false;
+      if (id === 'null') return null;
+      return err(`알 수 없는 값 '${id}'`);
+    } finally {
+      depth--;
     }
-    if (c === '"' || c === "'") return str(c);
-    const num = /^[-+]?(0x[0-9a-fA-F]+|(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?)/.exec(src.slice(i, i + 64));
-    if (num) {
-      i += num[0].length;
-      return num[1].startsWith('0x') ? parseInt(num[0], 16) : parseFloat(num[0]);
-    }
-    const id = ident();
-    if (id === 'true') return true;
-    if (id === 'false') return false;
-    if (id === 'null') return null;
-    return err(`알 수 없는 값 '${id}'`);
   };
   ws();
   const v = value();

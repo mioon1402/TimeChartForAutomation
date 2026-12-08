@@ -70,7 +70,7 @@ export function ratedVoltage(p: Part): { kind: 'ac' | 'dc' | 'any'; lo: number; 
   const shown = p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_mc' || p.type === 'r_imp' || p.type === 'r_flr' || p.type === 'r_soft' ? 'AC 220V' : p.type === 'r_dcmotor' ? 'DC 24V' : p.type === 'r_counter' || p.type === 'r_tc' || p.type === 'r_tc8' || p.type === 'r_tk4' ? 'AC 100-240V' : p.type === 'r_eocr' ? 'AC/DC 24-240V' : p.type === 'r_sk' || p.type === 'sk' ? 'AC 250V' : p.type === 'r_ssr' ? 'DC 4-32V' : p.type === 'r_sol' || p.type === 'r_plc' || p.type === 'r_hmi' ? 'DC 24V' : '';
   const text = p.spec?.trim() || shown;
   if (text) {
-    const m = /(\d+(?:\.\d+)?)\s*(?:[~\-–]\s*(\d+(?:\.\d+)?))?\s*V/i.exec(text);
+    const m = /(\d+(?:\.\d+)?)\s*(?:[~\-–]\s*(\d+(?:\.\d+)?))?\s*V(?:AC|DC)?(?![A-Za-z])/i.exec(text);
     if (m) {
       const both = /AC\s*\/\s*DC|DC\s*\/\s*AC/i.test(text);
       const kind = both ? 'any' : /DC/i.test(text) ? 'dc' : /AC/i.test(text) ? 'ac' : 'any';

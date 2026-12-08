@@ -37,8 +37,9 @@ export function migrateDocument(raw: unknown): Book {
     if (seen.has(s.id)) s.id = uid('prj');
     seen.add(s.id);
   }
-  const active = Math.min(Math.max(0, Number(o.active) || 0), sheets.length - 1);
-  return { format: 'timechart-studio-book', version: 1, id: typeof o.id === 'string' ? o.id : uid('book'), name: typeof o.name === 'string' ? o.name : sheets[0].meta.machine, sheets, active };
+  const rawActive = Number(o.active);
+  const active = Math.min(Math.max(0, Number.isFinite(rawActive) ? Math.floor(rawActive) : 0), sheets.length - 1);
+  return { format: 'timechart-studio-book', version: 1, id: typeof o.id === 'string' && o.id ? o.id : uid('book'), name: typeof o.name === 'string' ? o.name : sheets[0].meta.machine, sheets, active };
 }
 
 /** 저장할 글: 차트가 한 장이면 예전 프로젝트 형식 그대로 */

@@ -189,8 +189,9 @@ function mapLs(op: string, args: string[], base: Omit<Instr, 'op' | 'args'>): In
   const w = u.endsWith('P') && WORD_OPS.has(u.slice(0, -1)) ? u.slice(0, -1) : u;
   if (WORD_OPS.has(w)) {
     const pulse = w !== u;
-    const norm = w.replace(/^D(?=MOV|INC|DEC|ADD|SUB|MUL|DIV)/, '');
-    return I(norm === 'FF' ? 'ALT' : norm, { pulse });
+    const norm = w.replace(/^D(?=MOV|INC|DEC|ADD|SUB|MUL|DIV|[+\-*/])/, '');
+    const map: Record<string, string> = { '+': 'ADD', '-': 'SUB', '*': 'MUL', '/': 'DIV' };
+    return I(map[norm] ?? (norm === 'FF' ? 'ALT' : norm), { pulse });
   }
   return null;
 }
@@ -225,14 +226,14 @@ export function parseIl(text: string, dialect: 'mitsubishi' | 'ls'): IlParseResu
   for (const sl of src) {
     let tokens = stripStepNumber(sl.tokens);
     if (!tokens.length) continue;
-    if (dialect === 'ls') tokens = joinLsOp(tokens);
-    else if (tokens.length >= 2 && /^(LD|AND|OR)$/i.test(tokens[0]) && /^D?(=|<>|>=|<=|>|<)$/.test(tokens[1])) {
-      tokens = [tokens[0] + tokens[1], ...tokens.slice(2)];
-    }
-    // 포인터 라벨이 명령 앞에 붙은 경우 (P0 LD X0)
+    // 포인터 라벨이 명령 앞에 붙은 경우 (P0 LD X0, P0 LD = D0 K10)
     if (dialect === 'mitsubishi' && tokens.length > 1 && /^P\d+$/i.test(tokens[0]) && !/^\d/.test(tokens[1])) {
       labels.set(tokens[0].toUpperCase(), instrs.length);
       tokens = tokens.slice(1);
+    }
+    if (dialect === 'ls') tokens = joinLsOp(tokens);
+    else if (tokens.length >= 2 && /^(LD|AND|OR)$/i.test(tokens[0]) && /^D?(=|<>|>=|<=|>|<)$/.test(tokens[1])) {
+      tokens = [tokens[0] + tokens[1], ...tokens.slice(2)];
     }
     // LS 라벨 "LABEL 0" 또는 미쓰비시 "P0" 단독
     const op = tokens[0];
@@ -253,9 +254,13 @@ export function parseIl(text: string, dialect: 'mitsubishi' | 'ls'): IlParseResu
       }
       continue;
     }
-    if (mapped.op === 'JMP' && dialect === 'ls') mapped.args = [`L${args[0] ?? ''}`];
+    if (mapped.op === 'JMP' && dialect === 'ls') mapped.args = args[0] ? [`L${args[0]}`] : [];
     // 필수 오퍼랜드 확인
-    const need: Record<string, number> = { LD: 1, AND: 1, OR: 1, OUT: 1, SET: 1, RST: 1, PLS: 1, PLF: 1, TMR: 2, CTU: 2, CTD: 2, MOV: 2, STL: 1, ALT: 1, INC: 1, DEC: 1 };
+    const need: Record<string, number> = {
+      LD: 1, AND: 1, OR: 1, OUT: 1, SET: 1, RST: 1, PLS: 1, PLF: 1,
+      TMR: 2, CTU: 2, CTD: 2, MOV: 2, STL: 1, ALT: 1, INC: 1, DEC: 1,
+      ADD: 2, SUB: 2, MUL: 2, DIV: 2, ZRST: 2, FMOV: 3, BSET: 2, BRST: 2, JMP: 1,
+    };
     const n = mapped.cmp ? 2 : need[mapped.op] ?? 0;
     if (mapped.args.length < n) {
       messages.push({ line: sl.line, message: `"${op}" 명령의 오퍼랜드가 부족합니다`, severity: 'error' });

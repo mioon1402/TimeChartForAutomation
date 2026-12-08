@@ -54,7 +54,7 @@ export function detectDialect(text: string): PlcDialect {
 function analyzeIl(instrs: Instr[], dialect: PlcDialect): { devices: DeviceInfo[]; steps: string[] } {
   const map = new Map<string, DeviceInfo>();
   const touch = (d: string | undefined, mode: 'r' | 'w', line: number) => {
-    if (!d || isConstant(d) || isSpecialDevice(d, dialect) || /^N\d+$/.test(d)) return;
+    if (!d || isConstant(d) || isSpecialDevice(d, dialect) || (dialect === 'mitsubishi' && /^N\d+$/.test(d))) return;
     let info = map.get(d);
     if (!info) {
       const type = deviceType(d, dialect);
@@ -122,6 +122,11 @@ function analyzeIl(instrs: Instr[], dialect: PlcDialect): { devices: DeviceInfo[
       case 'DIV':
         a.slice(0, -1).forEach((x) => touch(x, 'r', I.line));
         touch(a[a.length - 1], 'w', I.line);
+        break;
+      case 'BSET':
+      case 'BRST':
+        touch(a[0], 'w', I.line);
+        touch(a[1], 'r', I.line);
         break;
       case 'ZRST':
         break;

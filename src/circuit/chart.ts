@@ -319,9 +319,25 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
       z.t0,
     );
     const defs = [...res.model.tempDef].filter(([, d]) => d.zone === zone);
-    const vs = [...p.map((q) => Number(q.v)), ...defs.map(([, d]) => d.sv)];
-    const lo = Math.floor((Math.min(...vs) - 5) / 10) * 10;
-    const hi = Math.ceil((Math.max(...vs) + 5) / 10) * 10;
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (const q of p) {
+      const v = Number(q.v);
+      if (Number.isFinite(v)) {
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+    }
+    for (const [, d] of defs) {
+      if (d.sv < minV) minV = d.sv;
+      if (d.sv > maxV) maxV = d.sv;
+    }
+    if (!Number.isFinite(minV)) {
+      minV = z.amb;
+      maxV = z.amb;
+    }
+    const lo = Math.floor((minV - 5) / 10) * 10;
+    const hi = Math.ceil((maxV + 5) / 10) * 10;
     const custom = defs.some(([, d]) => d.part.zone?.trim());
     const name = custom ? `${z.label} ${t_('온도', 'temperature')}` : `${nameOf(c, zone, tr.part)} (PV ℃)`;
     out.push({ ...bit(tr, 'sensor', G.temp, { address: `${tr.tag}.PV`, name }), kind: 'analog', points: p, analogMin: lo, analogMax: hi, unit: '℃' });
@@ -347,7 +363,11 @@ function rows(c: Circuit, res: ScenarioResult): RowSpec[] {
       'analog',
       0,
     );
-    const top = Math.max(...p.map((q) => Number(q.v)), 0);
+    let top = 0;
+    for (const q of p) {
+      const v = Number(q.v);
+      if (v > top) top = v;
+    }
     if (top <= 0) continue;
     // 눈금: 0.05 · 0.1 · 0.5 · 1 · 5 · 10 … A 중 가장 가까운 위쪽
     const steps = [0.05, 0.1, 0.5, 1, 2, 5, 10, 50, 100, 500, 1000, 5000];
@@ -438,7 +458,7 @@ function opSteps(c: Circuit, res: ScenarioResult, until: number): Step[] {
 export function circuitSig(c: Circuit, plcSource = ''): string {
   const plc = c.parts.some((p) => p.type === 'plc' || p.type === 'r_plc') ? plcSource : '';
   // 시작 시각 · 전원 계통은 있을 때만 넣는다 (예전 회로의 서명이 바뀌지 않게). 계통에 없는 극은 전압이 없어 동작이 바뀐다
-  const s = JSON.stringify([c.parts.filter((p) => p.type !== 'text'), c.wires.map((w) => [w.a, w.b]), c.ops, c.duration ?? 0, plc, ...(c.clock ? [c.clock] : []), ...(c.system ? [c.system] : []), ...(c.relayMs ? [`relay${c.relayMs}`] : []), ...(c.earthing || c.ra || c.rb ? [`earth${c.earthing ?? 'TN'}/${c.ra ?? ''}/${c.rb ?? ''}`] : [])]);
+  const s = JSON.stringify([c.parts.filter((p) => p.type !== 'text'), c.wires.map((w) => [w.a, w.b]), c.ops, c.duration ?? 0, plc, ...(c.clock ? [c.clock] : []), ...(c.system ? [c.system] : []), ...(c.vll ? [`vll${c.vll}`] : []), ...(c.relayMs ? [`relay${c.relayMs}`] : []), ...(c.earthing || c.ra || c.rb ? [`earth${c.earthing ?? 'TN'}/${c.ra ?? ''}/${c.rb ?? ''}`] : [])]);
   let h = 0x811c9dc5;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);

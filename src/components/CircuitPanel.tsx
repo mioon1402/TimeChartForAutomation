@@ -206,7 +206,8 @@ export function CircuitPanel() {
       const ok = await askConfirm(tr('배선 잇기', 'Wire up'), tr(`직접 그린 선 ${circuit.wires.length}개를 지우고 계획한 연결을 모두 다시 긋습니다. 계속할까요?`, `Remove the ${circuit.wires.length} wire(s) you drew and draw every planned connection?`), tr('잇기', 'Wire up'));
       if (!ok) return;
     }
-    const r = wirePlan(circuit);
+    const fresh = useStore.getState().project.circuit ?? EMPTY;
+    const r = wirePlan(fresh);
     commitCircuit(r.circuit);
     const m = (r.length / 100).toFixed(1);
     if (r.failed) toast(tr(`선 ${r.failed}개는 이을 자리가 없어 점선으로 남겼습니다. 기기 사이를 조금 띄운 뒤 다시 [배선 잇기] 를 누르세요`, `${r.failed} connection(s) had no room and stay dashed; space the devices out and press [Wire up] again`), 'warn');
@@ -228,6 +229,18 @@ export function CircuitPanel() {
     const wids = new Set(circuit.wires.map((w) => w.id));
     if (sel.parts.some((id) => !ids.has(id)) || sel.wires.some((id) => !wids.has(id))) setSel({ parts: sel.parts.filter((id) => ids.has(id)), wires: sel.wires.filter((id) => wids.has(id)) });
   }, [circuit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 시트 전환 · 예제 열기 · 실행 취소 등으로 회로 모델이 바뀌면 실시간 시뮬레이션 중단
+  const simModelRef = useRef(model);
+  useEffect(() => {
+    if (simModelRef.current !== model) {
+      simModelRef.current = model;
+      if (runRef.current) {
+        runRef.current = null;
+        setRunning(false);
+      }
+    }
+  }, [model]);
 
   // ───────────── 시뮬레이션 (실시간) ─────────────
 
@@ -281,6 +294,7 @@ export function CircuitPanel() {
 
   const stopSim = async () => {
     const r = runRef.current;
+    const startId = project.id;
     runRef.current = null;
     setRunning(false);
     if (r && r.actions.length) {
@@ -290,8 +304,11 @@ export function CircuitPanel() {
         tr('조작 순서로 저장', 'Save'),
       );
       if (ok) {
-        commitCircuit({ ...circuit, ops: actionsToOps(r.actions, model) });
-        setSide('ops');
+        const cur = useStore.getState().project;
+        if (cur.id === startId && cur.circuit) {
+          commitCircuit({ ...cur.circuit, ops: actionsToOps(r.actions, model) });
+          setSide('ops');
+        }
       }
     }
   };
@@ -372,7 +389,11 @@ export function CircuitPanel() {
 
   // ───────────── 편집 ─────────────
 
-  const updatePart = (id: string, patch: Partial<Part>, key?: string) => commitCircuit({ ...circuit, parts: circuit.parts.map((p) => (p.id === id ? { ...p, ...patch } : p)) }, key);
+  const updatePart = (id: string, patch: Partial<Part>, key?: string) => {
+    const c = useStore.getState().project.circuit ?? EMPTY;
+    if (!c.parts.some((p) => p.id === id)) return;
+    commitCircuit({ ...c, parts: c.parts.map((p) => (p.id === id ? { ...p, ...patch } : p)) }, key);
+  };
   const deleteSel = () => {
     if (!sel.parts.length && !sel.wires.length) return;
     const ps = new Set(sel.parts);
@@ -501,11 +522,13 @@ export function CircuitPanel() {
   const auto = autoChartOn(project);
   const apply = async () => {
     if (!preview) return;
-    const p = useStore.getState().project;
-    if (!p.circuit?.applied && p.signals.length) {
-      const ok = await askConfirm(tr('타임차트에 적용', 'Apply to timing chart'), tr(`지금 차트의 신호 ${p.signals.length}개를 회로 시뮬레이션 결과로 바꿉니다. 같은 기호의 신호는 이름·색을 유지합니다. 계속할까요? (새 차트 탭으로 하려면 [+ 차트 추가] → 회로도)`, `Replace the ${p.signals.length} signals of this chart with the circuit result? Rows with the same tag keep their names and colours.`), tr('적용', 'Apply'));
+    const p0 = useStore.getState().project;
+    if (!p0.circuit?.applied && p0.signals.length) {
+      const ok = await askConfirm(tr('타임차트에 적용', 'Apply to timing chart'), tr(`지금 차트의 신호 ${p0.signals.length}개를 회로 시뮬레이션 결과로 바꿉니다. 같은 기호의 신호는 이름·색을 유지합니다. 계속할까요? (새 차트 탭으로 하려면 [+ 차트 추가] → 회로도)`, `Replace the ${p0.signals.length} signals of this chart with the circuit result? Rows with the same tag keep their names and colours.`), tr('적용', 'Apply'));
       if (!ok) return;
     }
+    const p = useStore.getState().project;
+    if (!p.circuit?.parts.length) return;
     commit(applyCircuit(p));
     toast(tr('회로 시뮬레이션 결과를 타임차트에 적용했습니다', 'Applied the circuit result to the timing chart'), 'ok');
   };
@@ -952,6 +975,7 @@ function Palette({ c, placing, onPick, disabled }: { c: CircuitColors; placing: 
 
 function TagInput({ value, onChange, list, placeholder }: { value: string; onChange: (v: string) => void; list?: string; placeholder?: string }) {
   const [v, setV] = useState(value);
+  const skipBlur = useRef(false);
   useEffect(() => setV(value), [value]);
   return (
     <input
@@ -960,10 +984,17 @@ function TagInput({ value, onChange, list, placeholder }: { value: string; onCha
       list={list}
       placeholder={placeholder}
       onChange={(e) => setV(e.target.value)}
-      onBlur={() => v !== value && onChange(v)}
+      onBlur={() => {
+        if (skipBlur.current) {
+          skipBlur.current = false;
+          return;
+        }
+        if (v !== value) onChange(v);
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         if (e.key === 'Escape') {
+          skipBlur.current = true;
           setV(value);
           (e.target as HTMLInputElement).blur();
         }

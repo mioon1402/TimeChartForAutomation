@@ -76,11 +76,14 @@ async function logoDataUrl(file: File): Promise<string> {
       im.onerror = () => bad(new Error(tr('그림을 읽지 못했습니다', 'Could not read the image')));
       im.src = url;
     });
+    if (!(img.width > 0 && img.height > 0)) throw new Error(tr('그림 크기를 읽지 못했습니다', 'Could not read image dimensions'));
     const k = Math.min(1, 480 / img.width, 160 / img.height);
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(img.width * k));
     c.height = Math.max(1, Math.round(img.height * k));
-    c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+    const ctx = c.getContext('2d');
+    if (!ctx) throw new Error(tr('캔버스를 초기화하지 못했습니다', 'Failed to initialize canvas'));
+    ctx.drawImage(img, 0, 0, c.width, c.height);
     return c.toDataURL('image/png');
   } finally {
     URL.revokeObjectURL(url);
@@ -113,7 +116,10 @@ export const DEFAULT_REPORT_OPTS: ReportOpts = {
 
 function loadOpts(): ReportOpts {
   try {
-    return { ...DEFAULT_REPORT_OPTS, ...JSON.parse(storageGet(OPTS_KEY) ?? '{}') };
+    const parsed = JSON.parse(storageGet(OPTS_KEY) ?? '{}');
+    const merged = { ...DEFAULT_REPORT_OPTS, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    if (typeof merged.timePerPage !== 'number' || !Number.isFinite(merged.timePerPage) || merged.timePerPage < 0) merged.timePerPage = 0;
+    return merged;
   } catch {
     return DEFAULT_REPORT_OPTS;
   }
@@ -860,10 +866,13 @@ function buildPages(project: Project, o: ReportOpts, size: { w: number; h: numbe
     }
     if (cur.length) rowGroups.push(cur);
     const lw = labelWidths(proj, visible).total;
-    const waveW = contentW - lw - 14;
-    const span = o.timePerPage > 0 ? Math.min(o.timePerPage, d) : d;
+    const waveW = Math.max(contentW - lw - 14, 1);
+    const maxTimePages = 100;
+    const minSpan = d / maxTimePages;
+    const rawSpan = Number.isFinite(o.timePerPage) && o.timePerPage > 0 ? Math.min(o.timePerPage, d) : d;
+    const span = Math.max(rawSpan, minSpan, 1e-6);
     const px = waveW / span;
-    const nT = Math.max(1, Math.ceil(d / span - 1e-9));
+    const nT = Math.min(maxTimePages, Math.max(1, Math.ceil(d / span - 1e-9)));
     for (let ti = 0; ti < nT; ti++) {
       const t0 = ti * span;
       const t1 = Math.min(t0 + span, d);

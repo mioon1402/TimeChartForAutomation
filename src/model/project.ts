@@ -235,15 +235,25 @@ export function migrateProject(raw: unknown): Project {
   if (settings.grid <= 0) settings.grid = base.settings.grid;
   settings.rowHeight = Math.min(200, Math.max(12, settings.rowHeight));
   const meta = sameKind(base.meta, o.meta, { logo: 'string', signLabels: 'strings' });
-  const signals: Signal[] = objs(o.signals).map(sanitizeSignal);
+  const seenSig = new Set<string>();
+  const signals: Signal[] = objs(o.signals).map((s) => {
+    const sig = sanitizeSignal(s);
+    if (seenSig.has(sig.id)) sig.id = uid('sig');
+    seenSig.add(sig.id);
+    if (sig.clockDuty !== undefined && (sig.clockDuty <= 0 || sig.clockDuty >= 1)) sig.clockDuty = 0.5;
+    return sig;
+  });
+  const seenStep = new Set<string>();
   const steps: Step[] = objs(o.steps).map((s) => {
     const st = sameKind(createStep(), s, { color: 'string' });
     st.id = typeof s.id === 'string' && s.id ? s.id : uid('stp');
+    if (seenStep.has(st.id)) st.id = uid('stp');
+    seenStep.add(st.id);
     return st;
   });
   return {
     ...base,
-    id: typeof o.id === 'string' ? o.id : base.id,
+    id: typeof o.id === 'string' && o.id ? o.id : base.id,
     meta,
     settings,
     revisions: objs(o.revisions).map((r) => sameKind({ rev: '', date: '', description: '', author: '' }, r)),

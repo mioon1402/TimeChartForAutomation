@@ -47,7 +47,10 @@ async function loadPdfjs() {
       const worker = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs');
       (globalThis as unknown as { pdfjsWorker: unknown }).pdfjsWorker = worker;
       return import('pdfjs-dist/legacy/build/pdf.mjs');
-    })();
+    })().catch((err) => {
+      loaded = null;
+      throw err;
+    });
   }
   return loaded;
 }
@@ -86,7 +89,7 @@ export async function extractPdfText(data: ArrayBuffer): Promise<PdfText> {
     return { text: out.join('\n'), pages: doc.numPages, chars };
   } finally {
     // pdf.js 6 에서 doc.destroy() 가 없어져 로딩 작업을 정리한다 (읽다가 실패해도 정리)
-    await task.destroy();
+    await task.destroy().catch(() => {});
   }
 }
 

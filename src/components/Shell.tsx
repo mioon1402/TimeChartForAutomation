@@ -185,11 +185,15 @@ export function Toolbar() {
   const snap = useStore((s) => s.snap);
   const showProps = useStore((s) => s.showProps);
   const grid = useStore((s) => s.project.settings.grid);
-  const { setTool, setZoom, fitZoom, setSnap, addSignal, addStep, toggleProps, selection, project } = useStore.getState();
+  const { setTool, setZoom, fitZoom, setSnap, addSignal, addStep, toggleProps } = useStore.getState();
   const addKind = (kind: 'bit' | 'bus' | 'analog' | 'clock') => {
-    const ids = selectedSignalIds(useStore.getState().selection);
+    const st = useStore.getState();
+    const ids = selectedSignalIds(st.selection);
     let idx: number | undefined;
-    if (ids.length) idx = project.signals.findIndex((s) => s.id === ids[ids.length - 1]) + 1;
+    if (ids.length) {
+      const i = st.project.signals.findIndex((s) => s.id === ids[ids.length - 1]);
+      if (i >= 0) idx = i + 1;
+    }
     addSignal(
       kind === 'bus'
         ? { kind, role: 'data', points: [{ t: 0, v: '0' }], name: tr('데이터', 'Data') }
@@ -201,7 +205,6 @@ export function Toolbar() {
       idx,
     );
   };
-  void selection;
   return (
     <div className="toolbar">
       <div className="tool-group">
@@ -596,6 +599,7 @@ export function HelpModal({ onClose, onWelcome, onTour }: { onClose: () => void;
 export function useShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('.modal-back')) return;
       const s = useStore.getState();
       const t = e.target as HTMLElement;
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);

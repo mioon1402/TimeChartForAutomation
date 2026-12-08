@@ -142,6 +142,7 @@ export function importCsvLog(text: string, opts: Partial<CsvImportOptions> = {})
   if (header < 0) warnings.push('헤더 행이 없어 열 이름을 자동으로 붙였습니다.');
   const names = header >= 0 ? rows[header] : rows[0].map((_, i) => (i === 0 ? 'time' : `CH${i}`));
   const data = rows.slice(header + 1).filter((r) => r.length >= 2);
+  if (!data.length) throw new Error('데이터 행이 없습니다.');
   if (data.length > o.maxRows) {
     warnings.push(`행이 많아 처음 ${o.maxRows.toLocaleString()}행만 가져옵니다.`);
     data.length = o.maxRows;
@@ -149,16 +150,34 @@ export function importCsvLog(text: string, opts: Partial<CsvImportOptions> = {})
   const timeHeader = (names[0] ?? '').toLowerCase();
   let unit: CsvImportResult['timeUnit'] = 'ms';
   let times: number[];
+  const validRows: string[][] = [];
   if (parseDateTime(data[0][0]) !== null && !/^-?\d+(\.\d+)?$/.test(data[0][0])) {
     unit = 'datetime';
     const t0 = parseDateTime(data[0][0])!;
-    times = data.map((r) => (parseDateTime(r[0]) ?? t0) - t0);
+    times = [];
+    for (const r of data) {
+      const dt = parseDateTime(r[0]);
+      if (dt === null) continue;
+      validRows.push(r);
+      times.push(dt - t0);
+    }
   } else {
-    const raw = data.map((r) => parseFloat(r[0]));
+    const raw: number[] = [];
+    let maxRaw = -Infinity;
+    let hasFrac = false;
+    for (const r of data) {
+      const v = parseFloat(r[0]);
+      if (!Number.isFinite(v)) continue;
+      validRows.push(r);
+      raw.push(v);
+      if (!Number.isInteger(v)) hasFrac = true;
+      if (v > maxRaw) maxRaw = v;
+    }
+    if (!raw.length) throw new Error('유효한 시간 데이터가 없습니다.');
     if (o.timeUnit !== 'auto') unit = o.timeUnit;
     else if (/\(s\)|\[s\]|\bsec|초/.test(timeHeader) && !/ms/.test(timeHeader)) unit = 's';
     else if (/ms|msec/.test(timeHeader)) unit = 'ms';
-    else unit = raw.some((v) => !Number.isInteger(v)) && Math.max(...raw) < 1000 ? 's' : 'ms';
+    else unit = hasFrac && maxRaw < 1000 ? 's' : 'ms';
     const t0 = raw[0];
     times = raw.map((v) => (v - t0) * (unit === 's' ? 1000 : 1));
   }
@@ -166,10 +185,10 @@ export function importCsvLog(text: string, opts: Partial<CsvImportOptions> = {})
   project.meta.title = 'CSV 로그 타임차트';
   const signals: Signal[] = [];
   for (let c = 1; c < names.length; c++) {
-    const col = data.map((r) => (r[c] ?? '').trim());
+    const col = validRows.map((r) => (r[c] ?? '').trim());
     if (col.every((v) => v === '')) continue;
     const upper = col.map((v) => v.toUpperCase());
-    const allBool = upper.every((v) => v === '' || v in BOOL_WORDS);
+    const allBool = upper.every((v) => v === '' || Object.hasOwn(BOOL_WORDS, v));
     const nums = col.map((v) => parseFloat(v));
     const allNum = col.every((v, i) => v === '' || Number.isFinite(nums[i]));
     const distinct = new Set(col).size;
@@ -200,16 +219,24 @@ export function importCsvLog(text: string, opts: Partial<CsvImportOptions> = {})
       points: normalize(pts, kind, pts[0]?.v ?? 0),
     });
     if (kind === 'analog') {
-      const valid = nums.filter((x) => Number.isFinite(x));
-      sig.analogMin = Math.min(...valid);
-      sig.analogMax = Math.max(...valid);
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (const x of nums) {
+        if (!Number.isFinite(x)) continue;
+        if (x < lo) lo = x;
+        if (x > hi) hi = x;
+      }
+      sig.analogMin = Number.isFinite(lo) ? lo : 0;
+      sig.analogMax = Number.isFinite(hi) ? hi : 1;
       if (sig.analogMax === sig.analogMin) sig.analogMax = sig.analogMin + 1;
       sig.heightScale = 1.6;
     }
     signals.push(sig);
   }
   project.signals = signals;
-  const end = times.length ? times[times.length - 1] : 1000;
+  let end = 0;
+  for (const t of times) if (Number.isFinite(t) && t > end) end = t;
+  if (end <= 0) end = 1000;
   project.settings.duration = Math.max(end, 1);
   const raw = end / 60;
   const pow = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 0.001))));

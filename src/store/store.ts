@@ -316,6 +316,7 @@ export const useStore = create<State>((set, get) => {
       get().loadDocument(bookFromProject(p), fileName);
     },
     loadDocument(b, fileName = '') {
+      if (!b.sheets.length) return;
       sheetHistory.clear();
       const p = b.sheets[b.active] ?? b.sheets[0];
       set({ project: p, sheets: b.sheets, activeSheet: b.sheets.indexOf(p), bookId: b.id, bookName: b.name, past: [], future: [], lastMergeKey: null, selection: null, range: null, cursorA: null, cursorB: null, dirty: false, fileName });
@@ -333,7 +334,8 @@ export const useStore = create<State>((set, get) => {
     addSheet(p, activateIt = true) {
       const sheets = withActive();
       const name = uniqueSheetName(sheets, sheetName(p));
-      const q = name !== sheetName(p) ? { ...p, sheet: name } : p;
+      const dupId = sheets.some((s) => s.id === p.id);
+      const q = name !== sheetName(p) || dupId ? { ...p, ...(dupId ? { id: uid('prj') } : {}), ...(name !== sheetName(p) ? { sheet: name } : {}) } : p;
       const at = get().activeSheet + 1;
       const next = [...sheets.slice(0, at), q, ...sheets.slice(at)];
       set({ dirty: true });
@@ -352,7 +354,7 @@ export const useStore = create<State>((set, get) => {
         const to = Math.min(i, next.length - 1);
         const p = next[to];
         const h = sheetHistory.get(p.id) ?? { past: [], future: [] };
-        set({ sheets: next, activeSheet: to, project: p, past: h.past, future: h.future, lastMergeKey: null, selection: null });
+        set({ sheets: next, activeSheet: to, project: p, past: h.past, future: h.future, lastMergeKey: null, selection: null, range: null, cursorA: null, cursorB: null });
         setTimeout(() => get().fitZoom(), 0);
       } else set({ sheets: next, activeSheet: cur > i ? cur - 1 : cur });
     },
@@ -367,7 +369,7 @@ export const useStore = create<State>((set, get) => {
     moveSheet(i, dir) {
       const sheets = withActive();
       const j = i + dir;
-      if (j < 0 || j >= sheets.length) return;
+      if (i < 0 || i >= sheets.length || j < 0 || j >= sheets.length) return;
       const next = [...sheets];
       [next[i], next[j]] = [next[j], next[i]];
       const cur = get().activeSheet;
@@ -412,7 +414,7 @@ export const useStore = create<State>((set, get) => {
                 next.analogMax ??= 10;
                 next.heightScale ??= 1.6;
               } else if (next.kind === 'clock') {
-                next.clockPeriod ??= get().project.settings.grid * 2;
+                next.clockPeriod = next.clockPeriod && next.clockPeriod > 0 ? next.clockPeriod : Math.max(get().project.settings.grid * 2, 1);
                 next.clockDuty ??= 0.5;
               }
             }
@@ -514,6 +516,7 @@ export const useStore = create<State>((set, get) => {
       mutate((p) => ({ ...p, rules: p.rules.filter((r) => r.id !== id) }));
     },
     insertTimeAll(at, dt) {
+      if (!Number.isFinite(at) || !Number.isFinite(dt) || dt <= 0) return;
       mutate((p) => ({
         ...p,
         settings: { ...p.settings, duration: p.settings.duration + dt },
@@ -523,7 +526,10 @@ export const useStore = create<State>((set, get) => {
       }));
     },
     deleteTimeAll(t0, t1) {
+      if (!Number.isFinite(t0) || !Number.isFinite(t1)) return;
+      if (t1 < t0) [t0, t1] = [t1, t0];
       const dt = t1 - t0;
+      if (dt <= 0) return;
       const f = (t: number) => (t >= t1 ? t - dt : t > t0 ? t0 : t);
       mutate((p) => ({
         ...p,
@@ -534,14 +540,16 @@ export const useStore = create<State>((set, get) => {
       }));
     },
     scaleTimeAll(factor) {
+      if (!Number.isFinite(factor) || factor <= 0) return;
       const f = (t: number) => Math.round(t * factor * 1000) / 1000;
       mutate((p) => ({
         ...p,
-        settings: { ...p.settings, duration: f(p.settings.duration), grid: f(p.settings.grid) || p.settings.grid },
+        settings: { ...p.settings, duration: Math.max(1, f(p.settings.duration)), grid: f(p.settings.grid) || p.settings.grid },
         signals: p.signals.map((s) => ({
           ...s,
-          points: scaleTime(s.points, factor),
-          ...(s.clockPeriod ? { clockPeriod: f(s.clockPeriod) } : {}),
+          points: scaleTime(s.points, factor, s.kind),
+          ...(s.clockPeriod ? { clockPeriod: Math.max(0.001, f(s.clockPeriod)) } : {}),
+          ...(s.clockPhase ? { clockPhase: f(s.clockPhase) } : {}),
           ...(s.defaultRamp ? { defaultRamp: f(s.defaultRamp) } : {}),
         })),
         steps: p.steps.map((s) => ({ ...s, start: f(s.start), end: f(s.end) })),
@@ -567,6 +575,7 @@ export const useStore = create<State>((set, get) => {
       set({ range });
     },
     setZoom(z) {
+      if (!Number.isFinite(z) || z <= 0) return;
       set({ zoom: Math.min(Math.max(z, 1e-7), 50) });
     },
     setSnap(snap) {
@@ -615,8 +624,9 @@ export const useStore = create<State>((set, get) => {
     },
     fitZoom() {
       const { project, viewWidth } = get();
-      const d = Math.max(project.settings.duration, 1);
-      set({ zoom: Math.max((viewWidth - 24) / d, 1e-7) });
+      const d = Number.isFinite(project.settings.duration) ? Math.max(project.settings.duration, 1) : 1000;
+      const w = Number.isFinite(viewWidth) ? Math.max(viewWidth - 24, 1) : 800;
+      set({ zoom: Math.min(Math.max(w / d, 1e-7), 50) });
     },
     revealTime(t) {
       set({ scrollToTime: t });
@@ -642,10 +652,12 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let warnedQuota = false;
 useStore.subscribe((s, prev) => {
   if (s.project === prev.project && s.sheets === prev.sheets && s.bookName === prev.bookName && s.activeSheet === prev.activeSheet) return;
+  if (s.tour !== null || s.practice !== null) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     try {
       const st = useStore.getState();
+      if (st.tour !== null || st.practice !== null) return;
       localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(st.project));
       if (st.sheets.length > 1) localStorage.setItem(BOOK_KEY, JSON.stringify(st.getDocument()));
       else localStorage.removeItem(BOOK_KEY);
