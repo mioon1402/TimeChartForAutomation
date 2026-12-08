@@ -25,11 +25,11 @@ const BODY_EDGE = '#9ca3af';
 const BAND = '#f3f4f6';
 
 /** 나사 단자 (주황 링 + 회색 나사) */
-type Ring = 'orange' | 'green' | 'yellow' | 'grey';
+type Ring = 'orange' | 'green' | 'yellow' | 'grey' | 'red' | 'blue';
 
 function Screw({ x, y, ring = 'orange' }: { x: number; y: number; ring?: Ring }) {
-  const fill = ring === 'green' ? '#86efac' : ring === 'yellow' ? '#fde047' : ring === 'grey' ? '#e5e7eb' : '#fdba74';
-  const edge = ring === 'green' ? '#15803d' : ring === 'yellow' ? '#a16207' : ring === 'grey' ? '#6b7280' : '#c2410c';
+  const fill = ring === 'green' ? '#86efac' : ring === 'yellow' ? '#fde047' : ring === 'grey' ? '#e5e7eb' : ring === 'red' ? '#fca5a5' : ring === 'blue' ? '#93c5fd' : '#fdba74';
+  const edge = ring === 'green' ? '#15803d' : ring === 'yellow' ? '#a16207' : ring === 'grey' ? '#6b7280' : ring === 'red' ? '#dc2626' : ring === 'blue' ? '#2563eb' : '#c2410c';
   return (
     <g>
       <circle cx={x} cy={y} r={8} fill={fill} stroke={edge} strokeWidth={1.6} />
@@ -1941,18 +1941,25 @@ export function FanGlyph({ p, st, c }: { p: Part; st: PartState; c: CircuitColor
   );
 }
 
-/** 중성선 · 접지 바: 나사가 모두 한 막대에 물려 있다 */
+/** 공통 · 중성선 · 접지 바: 나사가 모두 한 막대에 물려 있다 (N · PE · +24V · 0V) */
 export function NbarGlyph({ p, c }: { p: Part; c: CircuitColors }) {
   const n = tbSize(p);
-  const pe = p.pole === 'PE';
+  const pole: 'PE' | '+24V' | '0V' | 'N' = p.pole === 'PE' || p.pole === '+24V' || p.pole === '0V' ? p.pole : 'N';
+  const style: Record<'PE' | '+24V' | '0V' | 'N', { fill: string; stroke: string; ring: Ring }> = {
+    PE: { fill: '#bbf7d0', stroke: '#15803d', ring: 'green' },
+    '+24V': { fill: '#fee2e2', stroke: '#dc2626', ring: 'red' },
+    '0V': { fill: '#dbeafe', stroke: '#2563eb', ring: 'blue' },
+    N: { fill: '#e5e7eb', stroke: '#6b7280', ring: 'grey' },
+  };
+  const s = style[pole];
   return (
     <g>
-      <rect x={-22} y={-18} width={(n - 1) * 40 + 44} height={36} rx={4} fill={pe ? '#bbf7d0' : '#e5e7eb'} stroke={pe ? '#15803d' : '#6b7280'} />
+      <rect x={-22} y={-18} width={(n - 1) * 40 + 44} height={36} rx={4} fill={s.fill} stroke={s.stroke} />
       <rect x={-16} y={-7} width={(n - 1) * 40 + 32} height={14} rx={2} fill="#d6b370" stroke="#92400e" strokeWidth={0.8} />
       {Array.from({ length: n }, (_, k) => (
-        <Screw key={k} x={k * 40} y={0} ring={pe ? 'green' : 'grey'} />
+        <Screw key={k} x={k * 40} y={0} ring={s.ring} />
       ))}
-      <Label x={-22} y={-24} text={[p.tag, pe ? 'PE' : 'N', p.name].filter(Boolean).join(' · ')} anchor="start" size={10} weight={800} fill={c.ink} />
+      <Label x={-22} y={-24} text={[p.tag, pole, p.name].filter(Boolean).join(' · ')} anchor="start" size={10} weight={800} fill={c.ink} />
     </g>
   );
 }

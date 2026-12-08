@@ -2958,6 +2958,269 @@ function plcPanelProgram(): PlcConfig {
   return { dialect: 'ls', source, comments, sim: { ...defaultSimSettings(), watch: [] }, view: 'ladder', ladder: ilToLadder(source, 'ls').ladder };
 }
 
+// ───────────────────── 직류 24V 배선 종합 예제 (SMPS · 분배 바 · 퓨즈 4분기 · PLC · 센서 · 릴레이 · 다이오드 · HMI) ─────────────────────
+
+/**
+ * DC 24V 배선 종합 입문 예제: AC 220V → 차단기 CB1 → SMPS (DC 24V 5A) → +24V 분배 바 · 0V 공통 바 · PE 접지 바.
+ *  - 퓨즈 4분기: F1 (PLC · HMI · 전압계), F2 (입력 버튼 · PNP 센서 · 리밋 스위치), F3 (EMS b접점 11-12 → 출력 공통 COM0 · RY1/RY2 동력), F4 (출력 공통 COM1 → 램프 · 부저)
+ *  - PLC 싱크 입력: COM → 0V 바, 각 접점 · PNP 근접 센서가 +24V 신호를 X0~X4 로 보냄 (정지 PB0 는 b접점으로 단선 안전)
+ *  - 안전 분리: 비상정지 EMS 를 누르면 11-12 (b) 가 COM0 과 RY1/RY2 의 +24V 를 하드웨어로 즉시 차단 (컨베이어 · 솔밸브 정지), 23-24 (a) 가 X2 로 들어가 COM1 의 경보등 RL1 · 부저 BZ1 은 계속 켜짐
+ *  - 역기전력 보호: DC 릴레이 RY1 · RY2 와 DC 솔레노이드 SOL1 코일마다 환류 다이오드 D1 · D2 · D3 (띠 K → +, A → 0V)
+ */
+function dcPlcWiring(): Circuit {
+  const b = new Builder();
+  // AC 220V 인입 · 차단기 · SMPS · 전압계 · +24V 분배 바 · 퓨즈 4분기
+  const tL = b.part('r_term', 2, 0, '', { pole: 'L' });
+  const tN = b.part('r_term', 4, 0, '', { pole: 'N' });
+  const tPE = b.part('r_term', 7, 0, '', { pole: 'PE' });
+  const cb1 = b.part('r_mcb2', 3, 7, 'CB1', { name: tr('AC 입력 차단기', 'AC input MCB'), spec: 'AC 220V 6A', amps: 6 });
+  const smps = b.part('r_smps', 14, 7, 'SMPS', { name: 'DC 24V 5A' });
+  const v1 = b.part('r_vm', 25, 7, 'V1', { name: tr('DC 24V 확인', 'DC 24V check') });
+  const pb24 = b.part('r_nbar', 35, 4, 'PB24', { n: 5, pole: '+24V', name: tr('분배 바', 'Bus bar') });
+  const f1 = b.part('r_fuse', 33, 13, 'F1', { name: tr('PLC·HMI·전압계', 'PLC/HMI/VM'), amps: 2 });
+  const f2 = b.part('r_fuse', 39, 13, 'F2', { name: tr('입력·센서', 'Inputs/sensor'), amps: 2 });
+  const f3 = b.part('r_fuse', 45, 13, 'F3', { name: tr('COM0·동력', 'COM0/actuators'), amps: 4 });
+  const f4 = b.part('r_fuse', 51, 13, 'F4', { name: tr('COM1·표시·경보', 'COM1/alarms'), amps: 2 });
+
+  // 입력 기기 (싱크 입력: +24V → 스위치/센서 → PLC X0~X4)
+  const pb1 = b.part('r_pb', 28, 25, 'PB1', { name: tr('기동 (a)', 'Start (NO)'), color: 'green' });
+  const pb0 = b.part('r_pb', 35, 25, 'PB0', { name: tr('정지 (b)', 'Stop (NC)'), color: 'red' });
+  const ems = b.part('r_estop', 42, 25, 'EMS', { name: tr('비상정지 (1a1b)', 'E-stop (1NO 1NC)') });
+  const px1 = b.part('r_prox', 50, 25, 'PX1', { name: tr('제품 감지 (PNP 3선)', 'Part detect (PNP 3-wire)'), sense: 'inductive' });
+  const ls1 = b.part('r_ls', 58, 25, 'LS1', { name: tr('배출 완료 (a)', 'Eject done (NO)') });
+
+  // PLC (미쓰비시 X0/Y0, 16점 입력 · 16점 출력, COM0/COM1 분리) + HMI
+  const plc = b.part('r_plc', 42, 39, 'PLC', { name: tr('CPU 32점 (DC 24V)', 'CPU 32-pt (24 V DC)'), inBase: 'X0', outBase: 'Y0' });
+  const hmi = b.part('r_hmi', 77, 36, 'HMI1', {
+    name: tr('운전 화면', 'Operator HMI'),
+    hmi: [
+      { kind: 'btn', label: tr('기동', 'Start'), dev: 'M100', color: 'green' },
+      { kind: 'btn', label: tr('정지', 'Stop'), dev: 'M101', color: 'red' },
+      { kind: 'btn', label: tr('경보 리셋', 'Alarm reset'), dev: 'M102', color: 'yellow' },
+      { kind: 'lamp', label: tr('운전', 'Run'), dev: 'M0', color: 'green' },
+      { kind: 'lamp', label: tr('컨베이어', 'Conveyor'), dev: 'Y0', color: 'green' },
+      { kind: 'lamp', label: tr('배출 밸브', 'Ejector'), dev: 'Y1', color: 'yellow' },
+      { kind: 'lamp', label: tr('제품 감지', 'Part'), dev: 'X3', color: 'blue' },
+      { kind: 'lamp', label: tr('배출 완료', 'Ejected'), dev: 'X4', color: 'white' },
+      { kind: 'lamp', label: tr('비상정지', 'E-stop'), dev: 'M10', color: 'red' },
+    ],
+  });
+
+  // 출력: COM0 (Y0·Y1 → DC 보조 릴레이 RY1·RY2 + 환류 다이오드 D1·D2 → DC 모터 M1 · 솔밸브 SOL1 + D3)
+  const ry1 = b.part('r_my2', 14, 56, 'RY1', { name: tr('컨베이어 릴레이', 'Conveyor relay'), spec: tr('코일 DC 24V', 'coil DC 24V') });
+  const d1 = b.part('r_diode', 21, 58, 'D1', { name: tr('RY1 환류', 'RY1 flyback') });
+  const ry2 = b.part('r_my2', 29, 56, 'RY2', { name: tr('배출 밸브 릴레이', 'Ejector relay'), spec: tr('코일 DC 24V', 'coil DC 24V') });
+  const d2 = b.part('r_diode', 36, 58, 'D2', { name: tr('RY2 환류', 'RY2 flyback') });
+  const m1 = b.part('r_dcmotor', 14, 72, 'M1', { name: tr('컨베이어 (DC 24V 24 W)', 'Conveyor (24 V DC 24 W)'), watt: 24 });
+  const sol1 = b.part('r_sol', 29, 71, 'SOL1', { name: tr('배출 솔밸브 (DC 24V)', 'Ejector solenoid (24 V DC)'), spec: 'DC 24V' });
+  const d3 = b.part('r_diode', 36, 71, 'D3', { name: tr('SOL1 환류', 'SOL1 flyback') });
+
+  // 출력: COM1 (Y10·Y11·Y12 → 표시등 · 부저, 비상정지 때도 유지)
+  const gl1 = b.part('r_lamp', 46, 54, 'GL1', { name: tr('운전등', 'Run lamp'), color: 'green', spec: 'LED DC 24V', watt: 0.5 });
+  const rl1 = b.part('r_lamp', 53, 54, 'RL1', { name: tr('비상정지 경보', 'E-stop alarm'), color: 'red', spec: 'LED DC 24V', watt: 0.5 });
+  const bz1 = b.part('r_buzzer', 60, 54, 'BZ1', { name: tr('경보 부저', 'Alarm buzzer'), spec: 'DC 24V', watt: 1.5 });
+
+  // 하단 공통 바: 접지 바 PEB · DC 0V 공통 바 NB0
+  const peb = b.part('r_nbar', 6, 82, 'PEB', { n: 4, pole: 'PE', name: tr('접지 바', 'Earth bar') });
+  const nb0 = b.part('r_nbar', 24, 82, 'NB0', { n: 13, pole: '0V', name: tr('공통 바', 'Common bar') });
+
+  // 도면 안내 문구 (초보자용 DC 24V 배선 5단계)
+  b.part('text', 0, -5, '', {
+    text: tr(
+      '직류 24V 배선 종합 예제: AC 220V → SMPS → 분배 바 · 퓨즈 4분기 → PLC (싱크 입력 · COM0/COM1 분리) · PNP 센서 · 릴레이 · 환류 다이오드 · 모터 · 솔밸브 · HMI',
+      '24 V DC wiring guide: AC 220 V → SMPS → bus bar & 4 fuses → PLC (sink inputs, split COM0/COM1), PNP sensor, relays, flyback diodes, motor, solenoid & HMI',
+    ),
+  });
+  [
+    tr('▶ DC 24V 배선 핵심 5단계', '▶ 5 steps of 24 V DC wiring'),
+    tr('① SMPS: L(갈)·N(파)→차단기 CB1, FG(녹황)→접지 바 PEB, +V→+24V 바, -V→0V 바', '① SMPS: L/N via CB1, FG to PEB, +V to +24V bar, -V to 0V bar'),
+    tr('② 퓨즈 분기: F1 제어전원 · F2 입력/센서 · F3 동력(COM0) · F4 경보(COM1)', '② Branch fuses: F1 CPU/HMI · F2 inputs · F3 COM0 actuators · F4 COM1 alarms'),
+    tr('③ 싱크 입력: PLC COM→0V 바, 버튼·리밋·PNP센서(갈+24V·파0V·검 신호)→X0~X4', '③ Sink inputs: PLC COM→0V, switches & PNP sensor (BN+/BU0V/BK sig)→X0–X4'),
+    tr('④ 안전 분리: EMS b접점(11-12)이 COM0·RY1·RY2 차단, COM1(경보등·부저)은 유지', '④ Safety split: EMS NC (11-12) cuts COM0/RY1/RY2; COM1 lamps/buzzer stay live'),
+    tr('⑤ 역기전력 보호: DC 릴레이·솔밸브 코일마다 다이오드 병렬 (띠 K→+, A→0V)', '⑤ Flyback diodes: parallel across each DC coil (band K→+, A→0V)'),
+  ].forEach((t, k) => b.part('text', 69, 4 + k * 2, '', { text: t }));
+  b.part('text', 0, 87, '', {
+    text: tr(
+      '전선 색: AC L 갈색 · N/0V 파랑 · 접지(PE/FG) 녹황 · DC +24V 전원 빨강 · DC 신호/출력 주황 · 센서 출력 검정',
+      'Wire colours: AC L brown · N & 0V blue · PE/FG green-yellow · DC +24V red · DC signals/outputs orange · sensor signal black',
+    ),
+  });
+  b.part('text', 0, 89, '', {
+    text: tr(
+      '▶ 시뮬레이션: PB1 기동 → PX1 제품 감지(SOL1 배출) → LS1 배출 완료 → EMS 비상정지(M1 즉시 정지 · 경보 유지) → HMI 리셋 · 재기동 → PB0 정지',
+      '▶ Simulation: PB1 start → PX1 detect (SOL1 eject) → LS1 done → EMS E-stop (M1 stops, alarm stays) → HMI reset & start → PB0 stop',
+    ),
+  });
+
+  routeNets(b, 'dc-plc-wiring', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+
+    // 1) AC 220V 1차: 단자 → 차단기 CB1 → SMPS
+    net('brown', [tL, ''], [cb1, '1']);
+    net('blue', [tN, ''], [cb1, '3']);
+    net('brown', [cb1, '2'], [smps, 'L']);
+    net('blue', [cb1, '4'], [smps, 'N']);
+
+    // 2) DC +24V 분배: SMPS +V → PB24 분배 바 → 퓨즈 F1~F4
+    net('red', [smps, '+V'], [pb24, '1']);
+    net('red', [pb24, '2'], [f1, '1']);
+    net('red', [pb24, '3'], [f2, '1']);
+    net('red', [pb24, '4'], [f3, '1']);
+    net('red', [pb24, '5'], [f4, '1']);
+
+    // 3) 퓨즈별 +24V 분기
+    // F1: 전압계 V1 · PLC 전원 · HMI 전원
+    net('red', [f1, '2'], [v1, 'V1'], [plc, '+'], [hmi, '+']);
+    // F2: 입력 버튼 · 비상정지 상태접점(a) · PNP 센서 갈색(+) · 리밋 스위치
+    net('red', [f2, '2'], [pb1, '23'], [pb0, '11'], [ems, '23'], [px1, 'BN'], [ls1, '23']);
+    // F3: 비상정지 b접점(11-12) → PLC 출력 공통 COM0 · RY1/RY2 부하 공통 9
+    net('red', [f3, '2'], [ems, '11']);
+    net('red', [ems, '12'], [plc, 'COM0'], [ry1, '9'], [ry2, '9']);
+    // F4: PLC 출력 공통 COM1 (비상정지 때도 표시 · 경보 유지)
+    net('red', [f4, '2'], [plc, 'COM1']);
+
+    // 4) PLC 싱크 입력 (X0~X4): +24V 신호가 입력 단자로
+    net('orange', [pb1, '24'], [plc, 'X0']);
+    net('orange', [pb0, '12'], [plc, 'X1']);
+    net('orange', [ems, '24'], [plc, 'X2']);
+    net('black', [px1, 'BK'], [plc, 'X3']);
+    net('orange', [ls1, '24'], [plc, 'X4']);
+
+    // 5) PLC 출력 (COM0: Y0·Y1 → 보조 릴레이 + 환류 다이오드 → 모터 · 솔밸브)
+    net('orange', [plc, 'Y0'], [ry1, '13'], [d1, 'K']);
+    net('orange', [ry1, '5'], [m1, '+']);
+    net('orange', [plc, 'Y1'], [ry2, '13'], [d2, 'K']);
+    net('orange', [ry2, '5'], [sol1, '+'], [d3, 'K']);
+
+    // 6) PLC 출력 (COM1: Y10·Y11·Y12 → 운전등 · 경보등 · 부저)
+    net('orange', [plc, 'Y10'], [gl1, 'X1']);
+    net('orange', [plc, 'Y11'], [rl1, 'X1']);
+    net('orange', [plc, 'Y12'], [bz1, 'X1']);
+
+    // 7) DC 0V 공통 귀환: 모든 DC 기기의 0V 를 NB0 공통 바에 한 나사씩
+    net('blue', [m1, '-'], [nb0, '1']);
+    net('blue', [smps, '-V'], [nb0, '2']);
+    net('blue', [ry1, '14'], [d1, 'A'], [nb0, '3']);
+    net('blue', [plc, '−'], [nb0, '4']);
+    net('blue', [v1, 'V2'], [nb0, '5']);
+    net('blue', [plc, 'COM'], [nb0, '6']);
+    net('blue', [ry2, '14'], [d2, 'A'], [nb0, '7']);
+    net('blue', [sol1, '-'], [d3, 'A'], [nb0, '8']);
+    net('blue', [gl1, 'X2'], [nb0, '9']);
+    net('blue', [px1, 'BU'], [nb0, '10']);
+    net('blue', [rl1, 'X2'], [nb0, '11']);
+    net('blue', [bz1, 'X2'], [nb0, '12']);
+    net('blue', [hmi, '−'], [nb0, '13']);
+
+    // 8) 보호 접지 (PE / FG): 녹황 전선으로 PEB 접지 바에 한 나사씩
+    net('gy', [tPE, ''], [peb, '1']);
+    net('gy', [smps, 'FG'], [peb, '2']);
+    net('gy', [plc, 'FG'], [peb, '3']);
+    net('gy', [hmi, 'FG'], [peb, '4']);
+
+    return nets;
+  });
+
+  // 자동 시뮬레이션 시나리오
+  b.op(1000, 'PB1', 'press', tr('기동 (컨베이어 운전)', 'Start (conveyor runs)'));
+  b.op(1500, 'PX1', 'on', tr('제품 감지 → 배출 솔밸브 동작', 'Part detected → ejector ON'));
+  b.op(600, 'PX1', 'off', tr('제품 센서 이탈 (자기유지)', 'Part clears sensor (latched)'));
+  b.op(400, 'LS1', 'press', tr('배출 완료 → 컨베이어 재개', 'Eject done → conveyor resumes'));
+  b.op(1500, 'EMS', 'on', tr('비상정지 (COM0 차단 · COM1 경보 유지)', 'E-stop (COM0 cut, COM1 alarm stays)'));
+  b.op(1000, 'HMI1-3', 'press', tr('비상정지 중 리셋 (부저만 정지)', 'Reset during E-stop (buzzer silenced)'));
+  b.op(1000, 'EMS', 'off', tr('비상정지 해제 (자동 재기동 안 함)', 'E-stop released (no auto restart)'));
+  b.op(1000, 'HMI1-3', 'press', tr('경보 리셋 (운전 준비)', 'Alarm reset (ready)'));
+  b.op(1000, 'HMI1-1', 'press', tr('HMI 기동 (컨베이어 재운전)', 'HMI start (conveyor restarts)'));
+  b.op(1500, 'PB0', 'press', tr('정지 버튼 (b접점 열림)', 'Stop button (NC opens)'));
+
+  const c = b.done();
+  c.system = '1p2w';
+  return c;
+}
+
+/** DC 24V 배선 종합 예제 PLC 프로그램 (미쓰비시 니모닉, 래더로 열림) */
+function dcPlcWiringProgram(): PlcConfig {
+  const source = [
+    '; 비상정지 기억 (X2): 해제해도 리셋 (M102) 전까지 재기동 금지',
+    'LD X2',
+    'SET M10',
+    'LD M102',
+    'ANI X2',
+    'RST M10',
+    '; 경보 리셋을 누르면 비상정지 중에도 부저만 먼저 정지',
+    'LD M102',
+    'AND M10',
+    'SET M11',
+    'LDI M10',
+    'RST M11',
+    '; 운전 자기유지 (M0): PB1 (X0) · HMI 기동 (M100), 정지 PB0 (X1 b접점) · HMI 정지 (M101) · 비상정지 (M10)',
+    'LD X0',
+    'OR M100',
+    'OR M0',
+    'AND X1',
+    'ANI M101',
+    'ANI M10',
+    'OUT M0',
+    '; 제품 감지 (X3) → 배출 동작 (M1 자기유지), 배출 완료 LS1 (X4) 또는 2초 타이머 (T0) 로 종료',
+    'LD X3',
+    'OR M1',
+    'AND M0',
+    'ANI X4',
+    'ANI T0',
+    'OUT M1',
+    'LD M1',
+    'OUT T0 K20',
+    '; COM0 출력 (비상정지 때 하드웨어로도 차단): 컨베이어 RY1 (Y0) · 배출 솔밸브 RY2 (Y1)',
+    'LD M0',
+    'ANI M1',
+    'OUT Y0',
+    'LD M1',
+    'OUT Y1',
+    '; COM1 출력 (비상정지 때도 유지): 운전등 GL1 (Y10) · 경보등 RL1 (Y11) · 부저 BZ1 (Y12)',
+    'LD M0',
+    'OUT Y10',
+    'LD M10',
+    'OUT Y11',
+    'LD M10',
+    'ANI M11',
+    'OUT Y12',
+    'END',
+  ].join('\n');
+  const comments = (
+    [
+      ['X0', tr('기동 PB1 (a)', 'Start PB1 (NO)')],
+      ['X1', tr('정지 PB0 (b)', 'Stop PB0 (NC)')],
+      ['X2', tr('비상정지 EMS (a)', 'E-stop EMS (NO)')],
+      ['X3', tr('제품 감지 PX1 (PNP)', 'Part detect PX1 (PNP)')],
+      ['X4', tr('배출 완료 LS1 (a)', 'Eject done LS1 (NO)')],
+      ['Y0', tr('RY1 컨베이어', 'RY1 conveyor')],
+      ['Y1', tr('RY2 배출 솔밸브', 'RY2 ejector solenoid')],
+      ['Y10', tr('GL1 운전등', 'GL1 run lamp')],
+      ['Y11', tr('RL1 비상정지 경보등', 'RL1 E-stop alarm lamp')],
+      ['Y12', tr('BZ1 경보 부저', 'BZ1 alarm buzzer')],
+      ['M0', tr('운전 중', 'Running')],
+      ['M1', tr('배출 동작 중', 'Ejecting')],
+      ['M10', tr('비상정지 기억', 'E-stop latched')],
+      ['M11', tr('부저 정지', 'Buzzer silenced')],
+      ['M100', tr('HMI 기동', 'HMI start')],
+      ['M101', tr('HMI 정지', 'HMI stop')],
+      ['M102', tr('HMI 경보 리셋', 'HMI alarm reset')],
+      ['T0', tr('배출 제한 2초', 'Eject timeout 2 s')],
+    ] as const
+  )
+    .map(([k, v]) => `${k}\t${v}`)
+    .join('\n');
+  return {
+    dialect: 'mitsubishi',
+    source,
+    comments,
+    sim: { ...defaultSimSettings(), watch: ['X0', 'X1', 'X2', 'X3', 'X4', 'Y0', 'Y1', 'Y10', 'Y11', 'Y12'] },
+    view: 'ladder',
+    ladder: ilToLadder(source, 'mitsubishi').ladder,
+  };
+}
+
 export type ExampleGroup = 'motor' | 'panel' | 'temp' | 'home' | 'power' | 'basic';
 
 /** 예제 메뉴의 묶음 (차례대로) */
@@ -2993,6 +3256,7 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'pump-float': 'motor',
   panel: 'panel',
   'relay-socket': 'panel',
+  'dc-plc-wiring': 'panel',
   'dc-sensor': 'panel',
   'home-outlet': 'home',
   stair: 'home',
@@ -3055,6 +3319,13 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'star-delta', name: tr('전동기: 자동 Y-Δ 기동', 'Motor: automatic star-delta start'), desc: tr('6단자 전동기를 Y 결선으로 기동하고 타이머 3초 뒤 Δ 결선으로 전환. 접촉기 3개 · 타이머 · 인터록', 'A 6-lead motor starts in star and switches to delta after 3 s; three contactors, timer, interlock'), build: starDelta },
     { id: 'pump-manual-auto', name: tr('급수 펌프: 수동 · 정지 · 자동 (3단 셀렉터)', 'Feed pump: manual / off / auto (3-position selector)'), desc: tr('3단 셀렉터로 수동 (기동 · 정지 버튼 자기유지) · 정지 · 자동 (플로트 스위치) 선택', 'A 3-position selector picks buttons, off or the float switch'), build: pumpManualAuto },
     { id: 'pump-float', name: tr('급수 펌프: 플로트 스위치 자동 / 수동', 'Feed pump: float switch auto / manual'), desc: tr('자동은 저수위에서 운전 · 만수에서 정지, 수동은 바로 운전. 셀렉터 · 플로트 스위치 · 운전등', 'Float switch in auto, direct run in manual'), build: pumpFloat },
+    {
+      id: 'dc-plc-wiring',
+      name: tr('직류 24V 배선 종합: SMPS · 분배 바 · 퓨즈 · PLC · 센서 · 릴레이 · 다이오드 · HMI', '24 V DC wiring guide: SMPS, bus bars, fuses, PLC, sensor, relays, diodes & HMI'),
+      desc: tr('AC 220V → SMPS → +24V/0V 바 · 퓨즈 4분기 → PLC (싱크 입력 · COM0/COM1 분리) · PNP 센서 · 비상정지 차단 · 환류 다이오드 · DC 모터 · 솔밸브 · HMI', 'AC 220 V → SMPS → +24V/0V bars & 4 fuses → PLC (sink inputs, COM0/COM1 split), PNP sensor, E-stop cutout, flyback diodes, DC motor, solenoid & HMI'),
+      build: dcPlcWiring,
+      plc: dcPlcWiringProgram,
+    },
     { id: 'dc-sensor', name: tr('직류 24V: SMPS · 근접 센서 · 릴레이 · 솔레노이드', '24 V DC: SMPS, proximity sensor, relay, solenoid'), desc: tr('퓨즈 → SMPS → 근접 센서 (PNP 3선식) → 각형 릴레이 → 솔레노이드 밸브 · 부저. 덕트 · 전압계', 'Fuse, SMPS, PNP sensor, blade relay, solenoid valve and buzzer; duct and voltmeter'), build: dcSensor },
     { id: 'sol-alternate', name: tr('솔레노이드 밸브 2개 교번 (플리커 타이머)', 'Two solenoid valves alternating (flicker timer)'), desc: tr('플리커 타이머의 a접점과 b접점이 1초마다 번갈아 밸브 A · B 를 여자', 'A flicker timer energises valve A and valve B in turn'), build: solAlternate },
     { id: 'counter', name: tr('생산 수량 카운터 (완료등 · 리셋)', 'Production counter (done lamp, reset)'), desc: tr('리밋 스위치가 3번 눌리면 완료등, 리셋 버튼으로 0. 카운터의 무전압 입력 CP · COM · RST 와 출력 C · NO · NC', 'Three counts light the done lamp; reset button. Dry-contact inputs and the c/o output'), build: counterBasic },

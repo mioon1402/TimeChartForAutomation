@@ -331,8 +331,17 @@ function kindAndSpec(c: Circuit, tag: string, p: Part, a: number, b: number, mai
       return { kind: tr('전압계', 'Voltmeter'), spec: '' };
     case 'r_am':
       return { kind: tr('전류계', 'Ammeter'), spec: '' };
-    case 'r_nbar':
-      return { kind: p.pole === 'PE' ? tr('접지 바 (PE)', 'Earth bar (PE)') : tr('중성선 바 (N)', 'Neutral bar (N)'), spec: `${tbSize(p)}P` };
+    case 'r_nbar': {
+      const kind =
+        p.pole === 'PE'
+          ? tr('접지 바 (PE)', 'Earth bar (PE)')
+          : p.pole === '+24V'
+            ? tr('직류 분배 바 (+24V)', 'DC bus bar (+24V)')
+            : p.pole === '0V'
+              ? tr('직류 공통 바 (0V)', 'DC common bar (0V)')
+              : tr('중성선 바 (N)', 'Neutral bar (N)');
+      return { kind, spec: `${tbSize(p)}P` };
+    }
     case 'r_duct':
       return { kind: tr('배선 덕트', 'Wire duct'), spec: '' };
     case 'r_rail':

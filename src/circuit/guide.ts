@@ -541,7 +541,7 @@ export function partGuide(type: PartType): PartGuide | null {
         'star-delta',
       );
     case 'r_nbar':
-      return g(tr('중성선 바 · 접지 바입니다. 나사가 모두 한 구리 막대에 물려 있어서, 여러 회로의 N (또는 PE) 을 한곳에 모읍니다.', 'A neutral or earth bar: every screw is on one copper bar.'), [[tr('나사 1 … n', 'screws 1…n'), tr('모두 서로 이어져 있습니다', 'all connected together')]], [tr('전원의 N (또는 PE) 을 한 나사에, 각 회로의 N (PE) 을 나머지 나사에 한 가닥씩 물립니다', 'Supply N (or PE) on one screw, one circuit per remaining screw'), tr('오른쪽 끝 손잡이를 끌어 나사 수를 바꿉니다', 'Drag the right handle to change the number of screws')], tr('늘 통합니다.', 'Always conducts.'), 'home-outlet');
+      return g(tr('중성선 · 접지 · 직류 공통 바입니다. 나사가 모두 한 구리 막대에 물려 있어서, 여러 회로의 N · PE · +24V · 0V 를 한곳에 모으거나 나눕니다.', 'A common bar (N, PE, +24V or 0V): every screw sits on one copper bar.'), [[tr('나사 1 … n', 'screws 1…n'), tr('모두 서로 이어져 있습니다', 'all connected together')]], [tr('전원의 N · PE · +24V · 0V 를 한 나사에, 각 회로의 선을 나머지 나사에 한 가닥씩 물립니다', 'Supply N, PE, +24V or 0V on one screw, one branch per remaining screw'), tr('속성에서 쓰임 (N · PE · +24V · 0V) 을 고르고, 오른쪽 끝 손잡이를 끌어 나사 수를 바꿉니다', 'Pick the role (N, PE, +24V, 0V) in Properties and drag the right handle to resize')], tr('늘 통합니다.', 'Always conducts.'), 'dc-plc-wiring');
     case 'r_vm':
       return g(tr('전압계입니다. 두 단자 사이 전압을 보여 줍니다 (선 사이에 나란히 = 병렬).', 'A voltmeter: shows the voltage between its terminals (in parallel).'), [['V1 · V2', tr('재려는 두 선 (L-N, L1-L2, +24V-0V)', 'the two wires to measure')]], [tr('재려는 두 선에 한 가닥씩 잇습니다. 회로 동작에는 영향을 주지 않습니다', 'One wire to each; it does not affect the circuit')], tr('시뮬레이션 중에 값이 나옵니다 (부하가 하나라도 있어야 계산합니다).', 'Shows a value during simulation.'), 'dc-sensor');
     case 'r_am':

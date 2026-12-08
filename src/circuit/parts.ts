@@ -1215,7 +1215,7 @@ export function partKindName(type: PartType): string {
     case 'r_pbl':
       return tr('조광형 푸시버튼 (1a1b + 램프)', 'Illuminated push button');
     case 'r_nbar':
-      return tr('중성선 · 접지 바', 'Neutral / earth bar');
+      return tr('공통 · 중성선 · 접지 바', 'Common / neutral / earth bar');
     case 'r_vm':
       return tr('전압계', 'Voltmeter');
     case 'r_am':
@@ -1430,6 +1430,8 @@ export function palette(): PaletteGroup[] {
         it('r_tb', tr('단자대 12P', 'Terminal block 12P'), { n: 12 }, 'tb12'),
         it('r_nbar', tr('중성선 바 (N)', 'Neutral bar'), { n: 6, pole: 'N' }, 'nbar-n', 'NB'),
         it('r_nbar', tr('접지 바 (PE)', 'Earth bar'), { n: 6, pole: 'PE' }, 'nbar-pe', 'PEB'),
+        it('r_nbar', tr('직류 +24V 분배 바', 'DC +24V bar'), { n: 6, pole: '+24V' }, 'nbar-24', 'PB24'),
+        it('r_nbar', tr('직류 0V 공통 바', 'DC 0V bar'), { n: 6, pole: '0V' }, 'nbar-0', 'NB0'),
         it('r_duct', tr('배선 덕트', 'Wire duct'), { w: 16, h: 2 }),
         it('r_rail', tr('DIN 레일', 'DIN rail'), { w: 16 }),
       ],

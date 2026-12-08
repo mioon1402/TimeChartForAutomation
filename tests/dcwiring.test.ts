@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest';
+import { CircuitModel, CircuitSim, runScenario, type ScenarioResult } from '../src/circuit/engine';
+import { circuitExamples } from '../src/circuit/examples';
+import { applyCircuit } from '../src/circuit/chart';
+import { checkCircuit, partsList } from '../src/circuit/bom';
+import { partBox, pinPositions } from '../src/circuit/parts';
+import { PowerModel } from '../src/circuit/power';
+import { sanitizeCircuit } from '../src/circuit/sanitize';
+import { verifyWiring } from '../src/circuit/verify';
+import { createProject } from '../src/model/project';
+
+function edges(res: ScenarioResult, key: string): { t: number; v: number | string }[] {
+  const tr = res.tracks.find((t) => t.key === key);
+  if (!tr) throw new Error(`no track ${key}`);
+  const out: { t: number; v: number | string }[] = [];
+  let last: number | string | null = null;
+  for (const p of tr.points) {
+    if (p.v !== last) out.push({ t: p.t, v: p.v });
+    last = p.v;
+  }
+  return out;
+}
+
+const times = (res: ScenarioResult, key: string) => edges(res, key).map((e) => e.t);
+
+describe('직류 24V 배선 종합 예제 (SMPS · 분배 바 · 퓨즈 · PLC · 센서 · 릴레이 · 다이오드 · HMI)', () => {
+  const ex = circuitExamples().find((e) => e.id === 'dc-plc-wiring')!;
+  const c = ex.build();
+  const plc = ex.plc!();
+  const model = new CircuitModel(c, plc);
+  const res = runScenario(c, model);
+
+  it('배선 검사 · 회로 검사 · 자동 라우팅 · 래더 변환이 깨끗하고 부품이 겹치지 않는다', () => {
+    expect(ex.group).toBe('panel');
+    expect(verifyWiring(c, model)).toEqual([]);
+    expect(checkCircuit(c, model)).toEqual([]);
+    expect(res.warnings).toEqual([]);
+    expect(plc.dialect).toBe('mitsubishi');
+    expect(plc.view).toBe('ladder');
+    expect(plc.ladder?.rungs.length).toBeGreaterThan(0);
+    expect(plc.ladder?.rungs.some((r) => r.raw)).toBe(false);
+    // 자동 라우팅 실패(대각선 대체선) 없음
+    expect(c.wires.filter((w) => w.a[0] !== w.b[0] && w.a[1] !== w.b[1])).toEqual([]);
+    // 기기끼리 겹치지 않음
+    const real = c.parts.filter((p) => p.type !== 'text');
+    for (let i = 0; i < real.length; i++) {
+      const a = partBox(real[i]);
+      for (let j = i + 1; j < real.length; j++) {
+        const b = partBox(real[j]);
+        const overlap = a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+        expect(overlap, `${real[i].tag || real[i].type} overlaps ${real[j].tag || real[j].type}`).toBe(false);
+      }
+    }
+  });
+
+  it('기동 → PNP 센서 제품 감지(솔밸브 배출) → LS1 완료(컨베이어 재개) → HMI 재기동 → PB0(b접점) 정지', () => {
+    expect(edges(res, 'mot:M1')).toEqual([
+      { t: 0, v: '0' },
+      { t: 1010, v: 'FWD' },
+      { t: 2510, v: '0' },
+      { t: 3510, v: 'FWD' },
+      { t: 5000, v: '0' },
+      { t: 9010, v: 'FWD' },
+      { t: 10510, v: '0' },
+    ]);
+    // PX1 이 3100 ms 에 떨어져도 M1 자기유지로 SOL1 이 3510 ms (LS1 완료) 까지 유지된다
+    expect(edges(res, 'load:SOL1')).toEqual([
+      { t: 0, v: 0 },
+      { t: 2510, v: 1 },
+      { t: 3510, v: 0 },
+    ]);
+    expect(times(res, 'coil:RY2')).toEqual([0, 2510, 3510]);
+    expect(times(res, 'load:GL1')).toEqual([0, 1010, 5010, 9010, 10510]);
+  });
+
+  it('비상정지 EMS: b접점(11-12)이 COM0·RY1·M1 을 즉시(5000 ms) 하드웨어 차단하고, COM1 의 경보등·부저는 유지된다', () => {
+    // 하드웨어 차단: PLC 스캔(5010 ms)을 기다리지 않고 5000 ms 에 바로 떨어짐
+    expect(times(res, 'coil:RY1')).toContain(5000);
+    expect(times(res, 'mot:M1')).toContain(5000);
+    // COM1 (F4) 은 살아 있어 5010 ms 에 경보등 RL1 · 부저 BZ1 이 켜짐
+    expect(edges(res, 'load:RL1')).toEqual([
+      { t: 0, v: 0 },
+      { t: 5010, v: 1 },
+      { t: 8010, v: 0 },
+    ]);
+    // 6000 ms 비상정지 중 리셋 → 부저만 먼저 정지, 7000 ms EMS 해제해도 재기동 안 함, 8000 ms 리셋으로 경보등 소등
+    expect(edges(res, 'load:BZ1')).toEqual([
+      { t: 0, v: 0 },
+      { t: 5010, v: 1 },
+      { t: 6010, v: 0 },
+    ]);
+    expect(times(res, 'mot:M1').filter((t) => t > 5000 && t < 9000)).toEqual([]);
+  });
+
+  it('전압계 V1 이 DC 24 V 를 읽고, CB1 을 내리면 DC 24 V 와 PLC · HMI 전원이 꺼진다', () => {
+    const sim = new CircuitSim(model);
+    const pm = new PowerModel(c, model);
+    const vm = c.parts.find((p) => p.tag === 'V1')!;
+    const plcPart = c.parts.find((p) => p.tag === 'PLC')!;
+    const hmiPart = c.parts.find((p) => p.tag === 'HMI1')!;
+    const [va, vb] = pinPositions(vm);
+
+    const on = pm.solve(sim);
+    expect(on.shorted).toBe(false);
+    expect(on.voltBetween(va, vb)).toBeCloseTo(24, 5);
+    expect(sim.plcRunning(plcPart.id)).toBe(true);
+    expect(sim.energized.has(hmiPart.id)).toBe(true);
+
+    // AC 입력 차단기 CB1 OFF → SMPS 출력 소실 → V1 = 0, PLC · HMI 정지
+    sim.setAct('CB1', false);
+    sim.advanceTo(50);
+    const off = pm.solve(sim);
+    expect(off.voltBetween(va, vb) ?? 0).toBe(0);
+    expect(sim.plcRunning(plcPart.id)).toBe(false);
+    expect(sim.energized.has(hmiPart.id)).toBe(false);
+  });
+
+  it('DC 분배 바 (+24V · 0V) · 접지 바 (PE) · 환류 다이오드가 BOM 과 저장 복원에 유지되고 타임차트가 생성된다', () => {
+    const rows = partsList(c);
+    expect(rows.find((r) => r.tag === 'PB24')).toMatchObject({ kind: '직류 분배 바 (+24V)', spec: '5P' });
+    expect(rows.find((r) => r.tag === 'NB0')).toMatchObject({ kind: '직류 공통 바 (0V)', spec: '13P' });
+    expect(rows.find((r) => r.tag === 'PEB')).toMatchObject({ kind: '접지 바 (PE)', spec: '4P' });
+    expect(rows.filter((r) => r.tag.startsWith('D')).map((r) => r.tag)).toEqual(['D1', 'D2', 'D3']);
+
+    const back = sanitizeCircuit(JSON.parse(JSON.stringify(c)))!;
+    expect(back.parts.find((p) => p.tag === 'PB24')?.pole).toBe('+24V');
+    expect(back.parts.find((p) => p.tag === 'NB0')?.pole).toBe('0V');
+    expect(back.parts.find((p) => p.tag === 'PEB')?.pole).toBe('PE');
+
+    const proj = applyCircuit({ ...createProject(), circuit: c, plc });
+    expect(proj.signals.find((s) => s.address === 'Y0')?.name).toBe('RY1 컨베이어');
+    expect(proj.signals.find((s) => s.address === 'Y11')?.name).toBe('RL1 비상정지 경보등');
+    expect(proj.signals.filter((s) => s.group === 'HMI 조작').map((s) => s.name)).toEqual(['HMI 경보 리셋', 'HMI 기동']);
+  });
+});
