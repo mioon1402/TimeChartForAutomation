@@ -5,7 +5,9 @@ import { applyCircuit } from '../src/circuit/chart';
 import { checkCircuit, partsList } from '../src/circuit/bom';
 import { partBox, pinPositions } from '../src/circuit/parts';
 import { PowerModel } from '../src/circuit/power';
+import { toWiring } from '../src/circuit/realize';
 import { sanitizeCircuit } from '../src/circuit/sanitize';
+import { toSchematic } from '../src/circuit/schematic';
 import { verifyWiring } from '../src/circuit/verify';
 import { createProject } from '../src/model/project';
 
@@ -133,3 +135,68 @@ describe('직류 24V 배선 종합 예제 (SMPS · 분배 바 · 퓨즈 · PLC �
     expect(proj.signals.filter((s) => s.group === 'HMI 조작').map((s) => s.name)).toEqual(['HMI 경보 리셋', 'HMI 기동']);
   });
 });
+
+describe('벨트 끝단 센서 자동 정지 예제 (DC 24V 광전 · AC 2선식 · 시퀀스 회로도)', () => {
+  const ids = ['belt-dc-sensor', 'belt-ac-sensor', 'belt-sensor-stop'] as const;
+
+  for (const id of ids) {
+    it(`${id}: 끝단 감지 즉시 정지 · 감지 중 기동 인터록 · 해제 후 자동 재기동 금지 · 배선 검사 깨끗함`, () => {
+      const ex = circuitExamples().find((e) => e.id === id)!;
+      const c = ex.build();
+      const model = new CircuitModel(c);
+      const res = runScenario(c, model);
+
+      expect(verifyWiring(c, model)).toEqual([]);
+      expect(checkCircuit(c, model)).toEqual([]);
+      expect(res.warnings).toEqual([]);
+      expect(c.wires.filter((w) => w.a[0] !== w.b[0] && w.a[1] !== w.b[1])).toEqual([]);
+
+      const real = c.parts.filter((p) => p.type !== 'text');
+      for (let i = 0; i < real.length; i++) {
+        const a = partBox(real[i]);
+        for (let j = i + 1; j < real.length; j++) {
+          const b = partBox(real[j]);
+          expect(a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]).toBe(false);
+        }
+      }
+
+      // 1 s 기동 → 3 s 끝단 센서 감지 정지 (4.2 s 기동 무시 · 5.2 s 물건 치워도 정지 유지) → 6.2 s 재기동 → 7.7 s 비상정지 → 9.7 s 재기동 → 11.2 s 정지
+      expect(edges(res, 'mot:M1')).toEqual([
+        { t: 0, v: '0' },
+        { t: 1000, v: 'FWD' },
+        { t: 3000, v: '0' },
+        { t: 6200, v: 'FWD' },
+        { t: 7700, v: '0' },
+        { t: 9700, v: 'FWD' },
+        { t: 11200, v: '0' },
+      ]);
+      expect(edges(res, 'load:GL1')).toEqual([
+        { t: 0, v: 0 },
+        { t: 1000, v: 1 },
+        { t: 3000, v: 0 },
+        { t: 6200, v: 1 },
+        { t: 7700, v: 0 },
+        { t: 9700, v: 1 },
+        { t: 11200, v: 0 },
+      ]);
+      expect(edges(res, 'load:YL1')).toEqual([
+        { t: 0, v: 0 },
+        { t: 3000, v: 1 },
+        { t: 5200, v: 0 },
+      ]);
+      expect(times(res, 'coil:X1')).toEqual([0, 3000, 5200]);
+    });
+  }
+
+  it('시퀀스 회로도 (belt-sensor-stop) → 실물 배선 변환 시 SMPS 2차 릴레이 X1 이 DC 24V 정격으로 변환되고, AC 센서형은 회로도로 바로 변환된다', () => {
+    const seq = circuitExamples().find((e) => e.id === 'belt-sensor-stop')!.build();
+    const wired = toWiring(seq);
+    expect(wired.failed).toBe(0);
+    expect(wired.circuit.parts.find((p) => p.tag === 'X1')?.spec).toBe('DC 24V');
+    expect(verifyWiring(wired.circuit, new CircuitModel(wired.circuit))).toEqual([]);
+
+    const ac = circuitExamples().find((e) => e.id === 'belt-ac-sensor')!.build();
+    expect(toSchematic(ac).notes).toEqual([]);
+  });
+});
+

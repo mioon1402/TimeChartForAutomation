@@ -3221,6 +3221,296 @@ function dcPlcWiringProgram(): PlcConfig {
   };
 }
 
+// ───────────────────── 벨트 끝단 센서 자동 정지 (DC 24V 광전 센서형 · AC 2선식 센서형 · 시퀀스 회로도) ─────────────────────
+
+/**
+ * 벨트 끝단 센서 자동 정지 — DC 24V 광전 센서형 (SMPS · 안전·표준, 실물 배선):
+ *  - 주회로 (AC 3상 380V): MCB1 → MC1 → THR1 → 벨트 모터 M1
+ *  - DC 24V 센서부 (완전 절연): F1 → SMPS → F2 → 끝단 광전 센서 PH1 (PNP 3선식) → DC 24V 릴레이 X1 (+ 환류 다이오드 D1)
+ *  - AC 220V 조작부: F1 → EMS (b) → THR1 (95-96 b) → PB0 (b) → X1 (9-1 b) → (PB1 ∥ MC1 13-14) → MC1 코일 ∥ GL1 운전등
+ *  - 끝단 광전 센서에 물건이 걸리면 X1 이 동작해 b접점 (9-1) 이 MC1 자기유지를 끊어 벨트를 즉시 멈추고, a접점 (12-8) 이 끝단 감지등 YL1 을 켠다.
+ */
+function beltDcSensor(): Circuit {
+  const b = new Builder();
+  const tL1 = b.part('r_term', 2, 0, '', { pole: 'L1' });
+  const tL2 = b.part('r_term', 4, 0, '', { pole: 'L2' });
+  const tL3 = b.part('r_term', 6, 0, '', { pole: 'L3' });
+  const tN = b.part('r_term', 9, 0, '', { pole: 'N' });
+  const tPE = b.part('r_term', 12, 0, '', { pole: 'PE' });
+
+  // 3상 AC 벨트 주회로
+  const mcb = b.part('r_mcb3', 4, 7, 'MCB1', { name: tr('벨트 주 차단기', 'Belt main MCB'), amps: 20 });
+  const mc = b.part('r_mc', 5, 22, 'MC1', { name: tr('벨트 운전', 'Belt run'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const thr = b.part('r_thr', 4, 36, 'THR1', { name: tr('과부하 보호', 'Overload') });
+  const m1 = b.part('r_motor3', 4, 49, 'M1', { name: tr('벨트 모터 (3상 0.75 kW)', 'Belt motor (3-ph 0.75 kW)'), spec: 'AC 380V 0.75kW', watt: 750 });
+
+  // AC 조작 퓨즈 · SMPS · DC 퓨즈 · 표시등
+  const f1 = b.part('r_fuse', 18, 7, 'F1', { name: tr('AC 220V 조작', '220 V AC control'), amps: 3 });
+  const smps = b.part('r_smps', 30, 7, 'SMPS', { name: 'DC 24V 2A' });
+  const f2 = b.part('r_fuse', 41, 7, 'F2', { name: tr('DC 24V 센서', '24 V DC sensor'), amps: 2 });
+  const gl1 = b.part('r_lamp', 50, 8, 'GL1', { name: tr('벨트 운전', 'Belt running'), color: 'green', spec: 'AC 220V' });
+  const yl1 = b.part('r_lamp', 57, 8, 'YL1', { name: tr('끝단 감지 (정지)', 'End detected (stop)'), color: 'yellow', spec: 'LED DC 24V', watt: 0.5 });
+
+  // 조작 버튼 · 비상정지 · 끝단 광전 센서 (DC 24V PNP 3선)
+  const ems = b.part('r_estop', 20, 22, 'EMS', { name: tr('비상정지 (b)', 'E-stop (NC)') });
+  const pb0 = b.part('r_pb', 28, 22, 'PB0', { name: tr('정지 (b)', 'Stop (NC)'), color: 'red' });
+  const pb1 = b.part('r_pb', 36, 22, 'PB1', { name: tr('기동 (a)', 'Start (NO)'), color: 'green' });
+  const ph1 = b.part('r_prox', 48, 22, 'PH1', { name: tr('끝단 광전 센서 (PNP)', 'End photo sensor (PNP)'), sense: 'photo' });
+
+  // 끝단 감지 릴레이 (코일 DC 24V, 접점 9-1 은 AC MC1 차단 · 12-8 은 YL1) + 환류 다이오드
+  const x1 = b.part('r_my2', 44, 38, 'X1', { name: tr('끝단 감지 릴레이', 'End detect relay'), spec: tr('코일 DC 24V', 'coil DC 24V') });
+  const d1 = b.part('r_diode', 52, 40, 'D1', { name: tr('X1 환류', 'X1 flyback') });
+
+  // 하단 공통 바: 접지 바 PEB · DC 0V 바 NB0
+  const peb = b.part('r_nbar', 16, 58, 'PEB', { n: 3, pole: 'PE', name: tr('접지 바', 'Earth bar') });
+  const nb0 = b.part('r_nbar', 34, 58, 'NB0', { n: 4, pole: '0V', name: tr('DC 0V 바', 'DC 0V bar') });
+
+  b.part('text', 0, -5, '', {
+    text: tr(
+      '벨트 끝단 센서 자동 정지 (DC 24V 광전 센서형 · 안전·표준): 끝단 PH1 감지 → X1 릴레이 → b접점(9-1)이 MC1 을 끊어 벨트 즉시 정지',
+      'Belt end-sensor auto-stop (24 V DC photo sensor, standard): end PH1 detects → X1 relay → NC (9-1) drops MC1 to stop the belt',
+    ),
+  });
+  [
+    tr('▶ DC 24V 센서형 (현장 표준 · 추천)', '▶ 24 V DC sensor (recommended standard)'),
+    tr('① 벨트 끝단 현장으로 안전한 DC 24V 만 나가 감전 위험이 적음', '① Only safe 24 V DC runs out to the belt end'),
+    tr('② 광전·근접 등 센서 선택지가 넓고 나중에 PLC 연동이 쉬움', '② Wide sensor choice (photo/prox) and ready for PLC'),
+    tr('③ 물건이 걸린 채 PB1 눌러도 X1(9-1) 인터록으로 기동 금지 (낙하 방지)', '③ PB1 is interlocked out by X1 (9-1) while blocked'),
+    tr('④ 물건 치워도 자동 재기동 안 함 → PB1 다시 눌러 안전하게 재운전', '④ Clearing the part does not auto-restart — press PB1'),
+    tr('※ 치우면 바로 자동 재개 원할 때: 유지형 셀렉터 SS1 → X1(9-1) → MC1 코일', '※ For auto-resume on clear: selector SS1 → X1 (9-1) → MC1 coil'),
+  ].forEach((t, k) => b.part('text', 63, 4 + k * 2, '', { text: t }));
+
+  routeNets(b, 'belt-dc-sensor', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    // 3상 주회로
+    net('brown', [tL1, ''], [mcb, '1']);
+    net('black', [tL2, ''], [mcb, '3']);
+    net('grey', [tL3, ''], [mcb, '5']);
+    net('brown', [mcb, '2'], [mc, '1/L1'], [f1, '1']);
+    net('black', [mcb, '4'], [mc, '3/L2']);
+    net('grey', [mcb, '6'], [mc, '5/L3']);
+    net('brown', [mc, '2/T1'], [thr, '1/L1']);
+    net('black', [mc, '4/T2'], [thr, '3/L2']);
+    net('grey', [mc, '6/T3'], [thr, '5/L3']);
+    net('brown', [thr, '2/T1'], [m1, 'U']);
+    net('black', [thr, '4/T2'], [m1, 'V']);
+    net('grey', [thr, '6/T3'], [m1, 'W']);
+    // AC 220V 조작 (노랑) · N (파랑)
+    net('yellow', [f1, '2'], [smps, 'L'], [ems, '11']);
+    net('yellow', [ems, '12'], [thr, '95']);
+    net('yellow', [thr, '96'], [pb0, '11']);
+    net('yellow', [pb0, '12'], [x1, '9']);
+    net('yellow', [x1, '1'], [pb1, '23'], [mc, '13NO']);
+    net('yellow', [pb1, '24'], [mc, '14NO'], [mc, 'A1'], [gl1, 'X1']);
+    net('blue', [tN, ''], [smps, 'N'], [mc, 'A2'], [gl1, 'X2']);
+    // DC 24V 센서부 (빨강 +24V · 검정 센서 출력 · 주황 표시 · 파랑 0V)
+    net('red', [smps, '+V'], [f2, '1']);
+    net('red', [f2, '2'], [ph1, 'BN'], [x1, '12']);
+    net('black', [ph1, 'BK'], [x1, '13'], [d1, 'K']);
+    net('orange', [x1, '8'], [yl1, 'X1']);
+    net('blue', [smps, '-V'], [nb0, '1']);
+    net('blue', [ph1, 'BU'], [nb0, '2']);
+    net('blue', [x1, '14'], [d1, 'A'], [nb0, '3']);
+    net('blue', [yl1, 'X2'], [nb0, '4']);
+    // 접지 PE / FG
+    net('gy', [tPE, ''], [peb, '1']);
+    net('gy', [m1, 'PE'], [peb, '2']);
+    net('gy', [smps, 'FG'], [peb, '3']);
+    return nets;
+  });
+
+  b.op(1000, 'PB1', 'press', tr('기동 (벨트 운전)', 'Start (belt runs)'));
+  b.op(2000, 'PH1', 'on', tr('끝단 광전 센서 감지 → 벨트 즉시 정지', 'End photo sensor detects → belt stops'));
+  b.op(1200, 'PB1', 'press', tr('감지 중 기동 버튼 → 무시 (낙하 방지)', 'Start while blocked → ignored'));
+  b.op(1000, 'PH1', 'off', tr('물건 치움 (자동 재기동 안 함)', 'Part removed (no auto-restart)'));
+  b.op(1000, 'PB1', 'press', tr('재기동 (벨트 운전)', 'Restart (belt runs)'));
+  b.op(1500, 'EMS', 'on', tr('비상정지', 'E-stop'));
+  b.op(1000, 'EMS', 'off', tr('비상정지 해제 (정지 유지)', 'E-stop released (stays stopped)'));
+  b.op(1000, 'PB1', 'press', tr('재기동', 'Restart'));
+  b.op(1500, 'PB0', 'press', tr('정지', 'Stop'));
+  return b.done();
+}
+
+/**
+ * 벨트 끝단 센서 자동 정지 — AC 2선식 센서형 (SMPS 없음 · 초단순 비교, 실물 배선):
+ *  - SMPS 없이 AC 220V 조작 전원만으로 AC 2선식 센서 PX1 → AC 220V 릴레이 X1 을 구동.
+ *  - X1 b접점 (9-1) 이 MC1 자기유지를 끊어 벨트를 정지, a접점 (12-8) 이 끝단 감지등 YL1 점등.
+ */
+function beltAcSensor(): Circuit {
+  const b = new Builder();
+  const tL1 = b.part('r_term', 2, 0, '', { pole: 'L1' });
+  const tL2 = b.part('r_term', 4, 0, '', { pole: 'L2' });
+  const tL3 = b.part('r_term', 6, 0, '', { pole: 'L3' });
+  const tN = b.part('r_term', 9, 0, '', { pole: 'N' });
+  const tPE = b.part('r_term', 12, 0, '', { pole: 'PE' });
+
+  const mcb = b.part('r_mcb3', 4, 7, 'MCB1', { name: tr('벨트 주 차단기', 'Belt main MCB'), amps: 20 });
+  const mc = b.part('r_mc', 5, 22, 'MC1', { name: tr('벨트 운전', 'Belt run'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+  const thr = b.part('r_thr', 4, 36, 'THR1', { name: tr('과부하 보호', 'Overload') });
+  const m1 = b.part('r_motor3', 4, 49, 'M1', { name: tr('벨트 모터 (3상 0.75 kW)', 'Belt motor (3-ph 0.75 kW)'), spec: 'AC 380V 0.75kW', watt: 750 });
+
+  const f1 = b.part('r_fuse', 18, 7, 'F1', { name: tr('AC 220V 조작', '220 V AC control'), amps: 3 });
+  const gl1 = b.part('r_lamp', 30, 8, 'GL1', { name: tr('벨트 운전', 'Belt running'), color: 'green', spec: 'AC 220V' });
+  const yl1 = b.part('r_lamp', 38, 8, 'YL1', { name: tr('끝단 감지 (정지)', 'End detected (stop)'), color: 'yellow', spec: 'AC 220V' });
+
+  const ems = b.part('r_estop', 20, 22, 'EMS', { name: tr('비상정지 (b)', 'E-stop (NC)') });
+  const pb0 = b.part('r_pb', 28, 22, 'PB0', { name: tr('정지 (b)', 'Stop (NC)'), color: 'red' });
+  const pb1 = b.part('r_pb', 36, 22, 'PB1', { name: tr('기동 (a)', 'Start (NO)'), color: 'green' });
+  const px1 = b.part('r_prox2', 46, 22, 'PX1', { name: tr('끝단 AC 2선식 센서', 'End AC 2-wire sensor'), sense: 'inductive', ac: true });
+  const x1 = b.part('r_my2', 44, 38, 'X1', { name: tr('끝단 감지 릴레이', 'End detect relay'), spec: tr('코일 AC 220V', 'coil AC 220V') });
+
+  b.part('text', 0, -5, '', {
+    text: tr(
+      '벨트 끝단 센서 자동 정지 (AC 2선식 센서형 · SMPS 없음): AC 220V 하나로 PX1 → X1 → b접점(9-1)이 MC1 차단 (가장 단순)',
+      'Belt end-sensor auto-stop (AC 2-wire sensor, no SMPS): single 220 V AC control PX1 → X1 → NC (9-1) drops MC1',
+    ),
+  });
+  [
+    tr('▶ AC 2선식 센서형 (부품 최소 · SMPS 없음)', '▶ AC 2-wire sensor (fewest parts, no SMPS)'),
+    tr('① 장점: SMPS 없이 AC 220V 조작선으로 바로 배선 (가장 단순)', '① Pro: no SMPS needed — wires straight into 220 V AC control'),
+    tr('② 주의: 벨트 끝단까지 AC 220V 가 나가므로 방수·절연·감전 주의', '② Caution: 220 V AC runs to the belt end — insulate well'),
+    tr('③ 2선식 센서는 반드시 릴레이 코일(X1)과 직렬 (전원 직결 시 단락)', '③ 2-wire sensor must be in series with X1 coil (never across L-N)'),
+    tr('※ 사람 손이 닿거나 광전 센서가 필요하면 DC 24V 센서형 권장', '※ Prefer the 24 V DC sensor version where people reach or for photo sensors'),
+  ].forEach((t, k) => b.part('text', 52, 4 + k * 2, '', { text: t }));
+
+  routeNets(b, 'belt-ac-sensor', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+    net('brown', [tL1, ''], [mcb, '1']);
+    net('black', [tL2, ''], [mcb, '3']);
+    net('grey', [tL3, ''], [mcb, '5']);
+    net('brown', [mcb, '2'], [mc, '1/L1'], [f1, '1']);
+    net('black', [mcb, '4'], [mc, '3/L2']);
+    net('grey', [mcb, '6'], [mc, '5/L3']);
+    net('brown', [mc, '2/T1'], [thr, '1/L1']);
+    net('black', [mc, '4/T2'], [thr, '3/L2']);
+    net('grey', [mc, '6/T3'], [thr, '5/L3']);
+    net('brown', [thr, '2/T1'], [m1, 'U']);
+    net('black', [thr, '4/T2'], [m1, 'V']);
+    net('grey', [thr, '6/T3'], [m1, 'W']);
+    net('gy', [tPE, ''], [m1, 'PE']);
+    // AC 220V 조작 (SMPS 없이 하나로)
+    net('red', [f1, '2'], [ems, '11'], [px1, 'BN'], [x1, '12']);
+    net('red', [ems, '12'], [thr, '95']);
+    net('red', [thr, '96'], [pb0, '11']);
+    net('red', [pb0, '12'], [x1, '9']);
+    net('red', [x1, '1'], [pb1, '23'], [mc, '13NO']);
+    net('red', [pb1, '24'], [mc, '14NO'], [mc, 'A1'], [gl1, 'X1']);
+    net('red', [px1, 'BU'], [x1, '13']);
+    net('red', [x1, '8'], [yl1, 'X1']);
+    net('blue', [tN, ''], [mc, 'A2'], [x1, '14'], [gl1, 'X2'], [yl1, 'X2']);
+    return nets;
+  });
+
+  b.op(1000, 'PB1', 'press', tr('기동 (벨트 운전)', 'Start (belt runs)'));
+  b.op(2000, 'PX1', 'on', tr('끝단 AC 센서 감지 → 벨트 즉시 정지', 'End AC sensor detects → belt stops'));
+  b.op(1200, 'PB1', 'press', tr('감지 중 기동 버튼 → 무시 (낙하 방지)', 'Start while blocked → ignored'));
+  b.op(1000, 'PX1', 'off', tr('물건 치움 (자동 재기동 안 함)', 'Part removed (no auto-restart)'));
+  b.op(1000, 'PB1', 'press', tr('재기동 (벨트 운전)', 'Restart (belt runs)'));
+  b.op(1500, 'EMS', 'on', tr('비상정지', 'E-stop'));
+  b.op(1000, 'EMS', 'off', tr('비상정지 해제 (정지 유지)', 'E-stop released (stays stopped)'));
+  b.op(1000, 'PB1', 'press', tr('재기동', 'Restart'));
+  b.op(1500, 'PB0', 'press', tr('정지', 'Stop'));
+  return b.done();
+}
+
+/**
+ * 벨트 끝단 센서 자동 정지 시퀀스 회로도 (기호 회로):
+ *  - 왼쪽: AC 3상 벨트 주회로 (MCCB → MC1 → THR → M1)
+ *  - 가운데: AC 220V 벨트 제어 시퀀스 (F1 → EMS → THR b → PB0 b → X1 b → PB1 ∥ MC1 → MC1 ∥ GL1)
+ *  - 오른쪽: DC 24V 끝단 광전 센서 시퀀스 (SMPS → F2 → PH1 → X1 ∥ D1, X1 a → YL1)
+ */
+function beltSensorStop(): Circuit {
+  const b = new Builder();
+  // 1) AC 3상 벨트 주회로
+  b.part('src3', 4, 1);
+  b.part('mcb3', 4, 5, 'MCCB', { name: tr('벨트 주 차단기', 'Belt main MCB') });
+  b.part('km3', 4, 11, 'MC1');
+  b.part('ol3', 4, 17, 'THR', { name: tr('과부하 보호', 'Overload') });
+  b.part('motor3', 4, 22, 'M1', { name: tr('벨트 전동기', 'Belt motor') });
+  for (const x of [2, 4, 6]) {
+    b.wire([x, 2], [x, 3]);
+    b.wire([x, 7], [x, 9]);
+    b.wire([x, 13], [x, 15]);
+    b.wire([x, 19], [x, 20]);
+  }
+
+  // 2) AC 220V 제어 시퀀스 (L: y=8, N: y=42)
+  b.part('src', 12, 2, '', { pole: 'L' });
+  b.part('fuse', 12, 5, 'F1', { name: tr('AC 조작', 'AC control'), amps: 3 });
+  b.part('src', 12, 42, '', { pole: 'N' });
+  b.wire([12, 2], [12, 3]);
+  b.wire([12, 7], [12, 8], [30, 8]);
+  b.wire([12, 42], [24, 42]);
+
+  // AC 렁 1: EMS(b) → THR(b) → PB0(b) → X1(끝단 감지 b) → (PB1 ∥ MC1 a) → MC1 코일 ∥ GL1 운전등
+  b.part('estop', 16, 11, 'EMS', { name: tr('비상정지', 'E-stop') });
+  b.part('nc', 16, 16, 'THR');
+  b.part('pb_nc', 16, 21, 'PB0', { name: tr('정지', 'Stop'), color: 'red' });
+  b.part('nc', 16, 26, 'X1');
+  b.part('pb_no', 16, 31, 'PB1', { name: tr('기동', 'Start'), color: 'green' });
+  b.part('no', 20, 31, 'MC1');
+  b.part('coil', 16, 38, 'MC1', { name: tr('벨트 운전', 'Belt run') });
+  b.part('lamp', 24, 38, 'GL1', { name: tr('벨트 운전등', 'Belt running'), color: 'green' });
+  b.wire([16, 8], [16, 9]);
+  b.wire([16, 13], [16, 14]);
+  b.wire([16, 18], [16, 19]);
+  b.wire([16, 23], [16, 24]);
+  b.wire([16, 28], [16, 29]);
+  b.wire([16, 29], [20, 29]);
+  b.wire([16, 33], [20, 33]);
+  b.wire([16, 33], [16, 36]);
+  b.wire([16, 35], [24, 35], [24, 36]);
+  b.wire([16, 40], [16, 42]);
+  b.wire([24, 40], [24, 42]);
+
+  // 3) DC 24V 끝단 광전 센서 시퀀스 (SMPS → F2 → PH1 → X1 ∥ D1, X1 a → YL1)
+  b.part('src', 32, 2, '', { pole: 'N' });
+  b.part('smps', 31, 10, 'SMPS', { name: 'DC 24V' });
+  b.part('fuse', 30, 15, 'F2', { name: tr('DC 센서', 'DC sensor'), amps: 2 });
+  b.wire([32, 2], [32, 8]);
+  b.wire([30, 12], [30, 13]);
+  b.wire([30, 17], [30, 18], [46, 18]);
+  b.wire([32, 12], [32, 42], [46, 42]);
+
+  // DC 렁 1: 끝단 광전 센서 PH1 → 끝단 감지 릴레이 X1 ∥ 환류 다이오드 D1
+  b.part('prox', 36, 24, 'PH1', { name: tr('끝단 광전 센서', 'End photo sensor'), sense: 'photo' });
+  b.part('coil', 36, 38, 'X1', { name: tr('끝단 감지', 'End detect'), spec: 'DC 24V' });
+  b.part('diode', 40, 38, 'D1', { name: tr('X1 환류', 'X1 flyback') });
+  b.wire([36, 18], [36, 22]);
+  b.wire([36, 26], [36, 36]);
+  b.wire([36, 36], [40, 36]);
+  b.wire([36, 40], [36, 42]);
+  b.wire([40, 40], [40, 42]);
+  b.wire([38, 26], [42, 26], [42, 42]);
+
+  // DC 렁 2: X1 a접점 → 끝단 감지(정지)등 YL1
+  b.part('no', 46, 26, 'X1');
+  b.part('lamp', 46, 38, 'YL1', { name: tr('끝단 감지 (정지)', 'End detected (stop)'), color: 'yellow', spec: 'LED DC 24V' });
+  b.wire([46, 18], [46, 24]);
+  b.wire([46, 28], [46, 36]);
+  b.wire([46, 40], [46, 42]);
+
+  b.part('text', 2, -2, '', {
+    text: tr(
+      '벨트 끝단 센서 자동 정지 시퀀스 회로도: AC 벨트(MC1) + DC 24V 광전 센서(PH1 → X1) — 끝단 감지 시 X1 b접점이 MC1 을 끊어 정지',
+      'Belt end-sensor auto-stop sequence schematic: AC belt (MC1) + 24 V DC photo sensor (PH1 → X1) — X1 NC breaks MC1 on detection',
+    ),
+  });
+
+  b.op(1000, 'PB1', 'press', tr('기동 (벨트 운전)', 'Start (belt runs)'));
+  b.op(2000, 'PH1', 'on', tr('끝단 센서 감지 → 벨트 즉시 정지', 'End sensor detects → belt stops'));
+  b.op(1200, 'PB1', 'press', tr('감지 중 기동 버튼 → 무시 (낙하 방지)', 'Start while blocked → ignored'));
+  b.op(1000, 'PH1', 'off', tr('물건 치움 (자동 재기동 안 함)', 'Part removed (no auto-restart)'));
+  b.op(1000, 'PB1', 'press', tr('재기동 (벨트 운전)', 'Restart (belt runs)'));
+  b.op(1500, 'EMS', 'on', tr('비상정지', 'E-stop'));
+  b.op(1000, 'EMS', 'off', tr('비상정지 해제', 'E-stop released'));
+  b.op(1000, 'PB1', 'press', tr('재기동', 'Restart'));
+  b.op(1500, 'PB0', 'press', tr('정지', 'Stop'));
+  return b.done();
+}
+
 export type ExampleGroup = 'motor' | 'panel' | 'temp' | 'home' | 'power' | 'basic';
 
 /** 예제 메뉴의 묶음 (차례대로) */
@@ -3243,6 +3533,8 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'star-delta': 'motor',
   'motor-jog-run': 'motor',
   'motor-ls-stop': 'motor',
+  'belt-dc-sensor': 'motor',
+  'belt-ac-sensor': 'motor',
   'motor-fwd-rev': 'motor',
   'sol-alternate': 'panel',
   'lamp-delay': 'home',
@@ -3250,6 +3542,7 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'counter': 'panel',
   'ssr-heater': 'temp',
   prox2: 'panel',
+  'belt-sensor-stop': 'basic',
   'sensor-oneshot': 'basic',
   'tc-heater': 'temp',
   'panel-thermo': 'temp',
@@ -3315,6 +3608,18 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'motor-2place', name: tr('전동기: 2개소 (다점) 제어', 'Motor: two-place control'), desc: tr('조작반과 현장 두 곳에서 기동 · 정지. 정지 버튼은 직렬, 기동 버튼은 병렬', 'Start and stop from two places: stops in series, starts in parallel'), build: motorTwoPlace },
     { id: 'motor-jog-run', name: tr('전동기: 조그 + 연속 운전 (보조 릴레이)', 'Motor: jog and run (auxiliary relay)'), desc: tr('기동은 보조 릴레이가 기억해 연속 운전, 조그 버튼은 누르는 동안만. 각형 릴레이 소켓 배선', 'Run is held by an auxiliary relay; jog works only while pressed'), build: motorJogRun },
     { id: 'motor-ls-stop', name: tr('전동기: 리밋 스위치 자동 정지', 'Motor: limit switch stop'), desc: tr('자기유지로 돌다가 끝 위치의 리밋 스위치 (b접점) 가 열리면 스스로 정지', 'Self-holding run that stops when the limit switch (NC) opens'), build: motorLimitStop },
+    {
+      id: 'belt-dc-sensor',
+      name: tr('벨트 끝단 센서 자동 정지: DC 24V 광전 센서형 (SMPS · 안전·표준)', 'Belt end-sensor stop: 24 V DC photo sensor (SMPS, standard)'),
+      desc: tr('AC 벨트 + SMPS + DC 24V 광전 센서(PNP) → DC 릴레이 X1 b접점으로 MC1 차단. 끝단에 안전한 DC 24V만 나가고 낙하 방지 인터록 포함', 'AC belt + SMPS + 24 V DC PNP photo sensor → X1 NC drops MC1; safe 24 V DC at the belt end with drop-off interlock'),
+      build: beltDcSensor,
+    },
+    {
+      id: 'belt-ac-sensor',
+      name: tr('벨트 끝단 센서 자동 정지: AC 2선식 센서형 (SMPS 없음 · 초단순)', 'Belt end-sensor stop: AC 2-wire sensor (no SMPS, simplest)'),
+      desc: tr('SMPS 없이 AC 220V 하나로 AC 2선식 센서 → AC 릴레이 X1 b접점으로 MC1 차단. 부품은 최소지만 끝단에 AC 220V 배선 주의', 'No SMPS: 220 V AC 2-wire sensor → AC relay X1 NC drops MC1; fewest parts, but 220 V AC runs to the belt end'),
+      build: beltAcSensor,
+    },
     { id: 'motor-fwd-rev', name: tr('전동기: 정 · 역 운전 이중 인터록', 'Motor: forward / reverse, double interlock'), desc: tr('접촉기 2개로 두 상을 바꿔 역회전. 버튼 b접점과 접촉기 b접점으로 이중 인터록, 돌던 중에 반대 버튼을 눌러도 안전', 'Two contactors swap two phases; button and contactor interlocks'), build: motorReversing },
     { id: 'star-delta', name: tr('전동기: 자동 Y-Δ 기동', 'Motor: automatic star-delta start'), desc: tr('6단자 전동기를 Y 결선으로 기동하고 타이머 3초 뒤 Δ 결선으로 전환. 접촉기 3개 · 타이머 · 인터록', 'A 6-lead motor starts in star and switches to delta after 3 s; three contactors, timer, interlock'), build: starDelta },
     { id: 'pump-manual-auto', name: tr('급수 펌프: 수동 · 정지 · 자동 (3단 셀렉터)', 'Feed pump: manual / off / auto (3-position selector)'), desc: tr('3단 셀렉터로 수동 (기동 · 정지 버튼 자기유지) · 정지 · 자동 (플로트 스위치) 선택', 'A 3-position selector picks buttons, off or the float switch'), build: pumpManualAuto },
@@ -3338,6 +3643,12 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'real', name: tr('실물 배선도: 전동기 기동·정지', 'Wiring diagram: motor start/stop'), desc: tr('차단기 3P·2P, 전자접촉기, 푸시버튼 유닛, 전동기를 실제 단자 번호와 전선 색으로', 'Real devices with terminal numbers and wire colours'), build: realWiring },
     { id: 'self-hold', name: tr('자기유지 (전동기 기동·정지)', 'Self-holding (motor start/stop)'), desc: tr('기동 PB로 MC1 자기유지, 정지 PB로 해제. 주회로와 표시등 포함', 'Start latches MC1, stop releases it; power circuit and lamps'), build: selfHold },
     { id: 'reversing', name: tr('정역 운전 (인터록)', 'Forward / reverse (interlock)'), desc: tr('MC1·MC2 서로 b접점 인터록, 주회로에서 L1·L3 교체', 'MC1/MC2 interlocked, L1 and L3 swapped'), build: reversing },
+    {
+      id: 'belt-sensor-stop',
+      name: tr('벨트 끝단 센서 자동 정지 (시퀀스 회로도: AC 벨트 + DC 24V 센서)', 'Belt end-sensor stop (sequence schematic: AC belt + 24 V DC sensor)'),
+      desc: tr('AC 3상 벨트(MC1) + SMPS + DC 24V 광전 센서(PH1 → X1). 끝단 감지 시 X1 b접점이 MC1 을 끊어 정지 (실물 배선 변환 지원)', 'AC 3-ph belt (MC1) + SMPS + 24 V DC photo sensor (PH1 → X1); X1 NC drops MC1 on detection'),
+      build: beltSensorStop,
+    },
     { id: 'sensor-oneshot', name: tr('센서 감지 → 솔밸브 3초만 (인터벌 타이머)', 'Sensor → solenoid for 3 s (interval timer)'), desc: tr('감지하면 바로 켜지고 3초 뒤 꺼짐 (계속 감지해도). 감지가 짧으면 그때 꺼짐', 'On at once, off after 3 s even if still detecting'), build: sensorOneShot },
     { id: 'timer', name: tr('타이머 지연 동작', 'Timer delay'), desc: tr('기동 3초 뒤 운전, 기다리는 동안 대기 표시', 'Run 3 s after start, waiting lamp meanwhile'), build: timerDelay },
     { id: 'cylinder', name: tr('공압 실린더 1사이클', 'Cylinder one cycle'), desc: tr('기동 → 전진 → 전진단 → 후진 → 후진단', 'Start → advance → end → return'), build: cylinderCycle },
