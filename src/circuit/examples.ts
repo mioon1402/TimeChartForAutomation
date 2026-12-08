@@ -3251,11 +3251,11 @@ function beltDcSensor(): Circuit {
   const gl1 = b.part('r_lamp', 50, 8, 'GL1', { name: tr('벨트 운전', 'Belt running'), color: 'green', spec: 'AC 220V' });
   const yl1 = b.part('r_lamp', 57, 8, 'YL1', { name: tr('끝단 감지 (정지)', 'End detected (stop)'), color: 'yellow', spec: 'LED DC 24V', watt: 0.5 });
 
-  // 조작 버튼 · 비상정지 · 끝단 광전 센서 (DC 24V PNP 3선)
+  // 조작 버튼 · 비상정지 · 끝단 미러 반사형 광전 센서 (DC 24V 편광 PNP 3선 · Dark-ON)
   const ems = b.part('r_estop', 20, 22, 'EMS', { name: tr('비상정지 (b)', 'E-stop (NC)') });
   const pb0 = b.part('r_pb', 28, 22, 'PB0', { name: tr('정지 (b)', 'Stop (NC)'), color: 'red' });
   const pb1 = b.part('r_pb', 36, 22, 'PB1', { name: tr('기동 (a)', 'Start (NO)'), color: 'green' });
-  const ph1 = b.part('r_prox', 48, 22, 'PH1', { name: tr('끝단 광전 센서 (PNP)', 'End photo sensor (PNP)'), sense: 'photo' });
+  const ph1 = b.part('r_prox', 48, 22, 'PH1', { name: tr('끝단 미러 광전 센서 (편광·Dark-ON)', 'End mirror photo sensor (polarized, Dark-ON)'), sense: 'photo' });
 
   // 끝단 감지 릴레이 (코일 DC 24V, 접점 9-1 은 AC MC1 차단 · 12-8 은 YL1) + 환류 다이오드
   const x1 = b.part('r_my2', 44, 38, 'X1', { name: tr('끝단 감지 릴레이', 'End detect relay'), spec: tr('코일 DC 24V', 'coil DC 24V') });
@@ -3267,17 +3267,18 @@ function beltDcSensor(): Circuit {
 
   b.part('text', 0, -5, '', {
     text: tr(
-      '벨트 끝단 센서 자동 정지 (DC 24V 광전 센서형 · 안전·표준): 끝단 PH1 감지 → X1 릴레이 → b접점(9-1)이 MC1 을 끊어 벨트 즉시 정지',
-      'Belt end-sensor auto-stop (24 V DC photo sensor, standard): end PH1 detects → X1 relay → NC (9-1) drops MC1 to stop the belt',
+      '벨트 끝단 미러 센서 자동 정지 (DC 24V 편광 광전 · 안전·표준): 끝단 PH1 차광 감지 → X1 릴레이 → b접점(9-1)이 MC1 을 끊어 벨트 즉시 정지',
+      'Belt end mirror-sensor auto-stop (24 V DC polarized photo, standard): end PH1 blocked → X1 relay → NC (9-1) drops MC1 to stop the belt',
     ),
   });
   [
-    tr('▶ DC 24V 센서형 (현장 표준 · 추천)', '▶ 24 V DC sensor (recommended standard)'),
-    tr('① 벨트 끝단 현장으로 안전한 DC 24V 만 나가 감전 위험이 적음', '① Only safe 24 V DC runs out to the belt end'),
-    tr('② 광전·근접 등 센서 선택지가 넓고 나중에 PLC 연동이 쉬움', '② Wide sensor choice (photo/prox) and ready for PLC'),
-    tr('③ 물건이 걸린 채 PB1 눌러도 X1(9-1) 인터록으로 기동 금지 (낙하 방지)', '③ PB1 is interlocked out by X1 (9-1) while blocked'),
-    tr('④ 물건 치워도 자동 재기동 안 함 → PB1 다시 눌러 안전하게 재운전', '④ Clearing the part does not auto-restart — press PB1'),
-    tr('※ 치우면 바로 자동 재개 원할 때: 유지형 셀렉터 SS1 → X1(9-1) → MC1 코일', '※ For auto-resume on clear: selector SS1 → X1 (9-1) → MC1 coil'),
+    tr('▶ DC 24V 편광 미러 광전 센서형 (현장 표준 · 추천)', '▶ 24 V DC polarized mirror photo sensor (recommended)'),
+    tr('① 한쪽 센서만 배선(갈+24V · 파0V · 검→X1), 반대편은 무배선 반사판(미러) 고정', '① Wire sensor on one side (BN+/BU0V/BK→X1); opposite mirror needs no wiring'),
+    tr('② Dark-ON (차광 시 ON) 설정 → 물건이 빛을 가리면 X1 동작 → b접점(9-1)으로 정지', '② Set Dark-ON: beam blocked → X1 ON → NC (9-1) drops MC1 to stop'),
+    tr('③ 가죽·광택면 오동작 방지를 위해 편광(MSR) 미러형 선택 · 몸통 중앙 높이로 광축 맞춤', '③ Pick a polarized (MSR) mirror type for glossy parts; aim at part centre'),
+    tr('④ 감지 중 PB1 눌러도 인터록으로 기동 금지, 물건 치워도 자동 재기동 안 함 (안전)', '④ PB1 interlocked out while blocked; clearing does not auto-restart'),
+    tr('※ 치우면 바로 자동 재개: 유지형 셀렉터 SS1 → X1(9-1) → MC1 코일', '※ Auto-resume on clear: maintained selector SS1 → X1 (9-1) → MC1 coil'),
+    tr('※ 단선·미러 틀어짐 안전(Fail-safe): Light-ON 설정 + X1 a접점(9-5) 사용', '※ Fail-safe on wire break / misaligned mirror: Light-ON + X1 NO (9-5)'),
   ].forEach((t, k) => b.part('text', 63, 4 + k * 2, '', { text: t }));
 
   routeNets(b, 'belt-dc-sensor', () => {
@@ -3321,7 +3322,7 @@ function beltDcSensor(): Circuit {
   });
 
   b.op(1000, 'PB1', 'press', tr('기동 (벨트 운전)', 'Start (belt runs)'));
-  b.op(2000, 'PH1', 'on', tr('끝단 광전 센서 감지 → 벨트 즉시 정지', 'End photo sensor detects → belt stops'));
+  b.op(2000, 'PH1', 'on', tr('끝단 미러 센서 차광 감지 → 벨트 즉시 정지', 'End mirror sensor blocked → belt stops'));
   b.op(1200, 'PB1', 'press', tr('감지 중 기동 버튼 → 무시 (낙하 방지)', 'Start while blocked → ignored'));
   b.op(1000, 'PH1', 'off', tr('물건 치움 (자동 재기동 안 함)', 'Part removed (no auto-restart)'));
   b.op(1000, 'PB1', 'press', tr('재기동 (벨트 운전)', 'Restart (belt runs)'));
@@ -3474,8 +3475,8 @@ function beltSensorStop(): Circuit {
   b.wire([30, 17], [30, 18], [46, 18]);
   b.wire([32, 12], [32, 42], [46, 42]);
 
-  // DC 렁 1: 끝단 광전 센서 PH1 → 끝단 감지 릴레이 X1 ∥ 환류 다이오드 D1
-  b.part('prox', 36, 24, 'PH1', { name: tr('끝단 광전 센서', 'End photo sensor'), sense: 'photo' });
+  // DC 렁 1: 끝단 미러 광전 센서 PH1 (편광 · Dark-ON) → 끝단 감지 릴레이 X1 ∥ 환류 다이오드 D1
+  b.part('prox', 36, 24, 'PH1', { name: tr('끝단 미러 광전 (Dark-ON)', 'End mirror photo (Dark-ON)'), sense: 'photo' });
   b.part('coil', 36, 38, 'X1', { name: tr('끝단 감지', 'End detect'), spec: 'DC 24V' });
   b.part('diode', 40, 38, 'D1', { name: tr('X1 환류', 'X1 flyback') });
   b.wire([36, 18], [36, 22]);
@@ -3494,13 +3495,13 @@ function beltSensorStop(): Circuit {
 
   b.part('text', 2, -2, '', {
     text: tr(
-      '벨트 끝단 센서 자동 정지 시퀀스 회로도: AC 벨트(MC1) + DC 24V 광전 센서(PH1 → X1) — 끝단 감지 시 X1 b접점이 MC1 을 끊어 정지',
-      'Belt end-sensor auto-stop sequence schematic: AC belt (MC1) + 24 V DC photo sensor (PH1 → X1) — X1 NC breaks MC1 on detection',
+      '벨트 끝단 미러 센서 자동 정지 시퀀스 회로도: AC 벨트(MC1) + DC 24V 편광 미러 광전 센서(PH1 · Dark-ON → X1)',
+      'Belt end mirror-sensor auto-stop sequence schematic: AC belt (MC1) + 24 V DC polarized mirror photo sensor (PH1 Dark-ON → X1)',
     ),
   });
 
   b.op(1000, 'PB1', 'press', tr('기동 (벨트 운전)', 'Start (belt runs)'));
-  b.op(2000, 'PH1', 'on', tr('끝단 센서 감지 → 벨트 즉시 정지', 'End sensor detects → belt stops'));
+  b.op(2000, 'PH1', 'on', tr('끝단 미러 센서 차광 감지 → 벨트 즉시 정지', 'End mirror sensor blocked → belt stops'));
   b.op(1200, 'PB1', 'press', tr('감지 중 기동 버튼 → 무시 (낙하 방지)', 'Start while blocked → ignored'));
   b.op(1000, 'PH1', 'off', tr('물건 치움 (자동 재기동 안 함)', 'Part removed (no auto-restart)'));
   b.op(1000, 'PB1', 'press', tr('재기동 (벨트 운전)', 'Restart (belt runs)'));
@@ -3610,8 +3611,8 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'motor-ls-stop', name: tr('전동기: 리밋 스위치 자동 정지', 'Motor: limit switch stop'), desc: tr('자기유지로 돌다가 끝 위치의 리밋 스위치 (b접점) 가 열리면 스스로 정지', 'Self-holding run that stops when the limit switch (NC) opens'), build: motorLimitStop },
     {
       id: 'belt-dc-sensor',
-      name: tr('벨트 끝단 센서 자동 정지: DC 24V 광전 센서형 (SMPS · 안전·표준)', 'Belt end-sensor stop: 24 V DC photo sensor (SMPS, standard)'),
-      desc: tr('AC 벨트 + SMPS + DC 24V 광전 센서(PNP) → DC 릴레이 X1 b접점으로 MC1 차단. 끝단에 안전한 DC 24V만 나가고 낙하 방지 인터록 포함', 'AC belt + SMPS + 24 V DC PNP photo sensor → X1 NC drops MC1; safe 24 V DC at the belt end with drop-off interlock'),
+      name: tr('벨트 끝단 미러 센서 자동 정지: DC 24V 편광 광전형 (SMPS · 안전·표준)', 'Belt end mirror-sensor stop: 24 V DC polarized photo (SMPS, standard)'),
+      desc: tr('AC 벨트 + SMPS + DC 24V 편광 미러 광전 센서(PNP · Dark-ON) → DC 릴레이 X1 b접점으로 MC1 차단. 반대편은 무배선 반사판(미러), 낙하 방지 인터록 포함', 'AC belt + SMPS + 24 V DC polarized mirror photo sensor (PNP, Dark-ON) → X1 NC drops MC1; unwired opposite mirror with drop-off interlock'),
       build: beltDcSensor,
     },
     {
@@ -3645,8 +3646,8 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'reversing', name: tr('정역 운전 (인터록)', 'Forward / reverse (interlock)'), desc: tr('MC1·MC2 서로 b접점 인터록, 주회로에서 L1·L3 교체', 'MC1/MC2 interlocked, L1 and L3 swapped'), build: reversing },
     {
       id: 'belt-sensor-stop',
-      name: tr('벨트 끝단 센서 자동 정지 (시퀀스 회로도: AC 벨트 + DC 24V 센서)', 'Belt end-sensor stop (sequence schematic: AC belt + 24 V DC sensor)'),
-      desc: tr('AC 3상 벨트(MC1) + SMPS + DC 24V 광전 센서(PH1 → X1). 끝단 감지 시 X1 b접점이 MC1 을 끊어 정지 (실물 배선 변환 지원)', 'AC 3-ph belt (MC1) + SMPS + 24 V DC photo sensor (PH1 → X1); X1 NC drops MC1 on detection'),
+      name: tr('벨트 끝단 미러 센서 자동 정지 (시퀀스 회로도: AC 벨트 + DC 24V 광전)', 'Belt end mirror-sensor stop (sequence schematic: AC belt + 24 V DC photo)'),
+      desc: tr('AC 3상 벨트(MC1) + SMPS + DC 24V 편광 미러 광전 센서(PH1 · Dark-ON → X1). 차광 감지 시 X1 b접점이 MC1 차단 (실물 배선 변환 지원)', 'AC 3-ph belt (MC1) + SMPS + 24 V DC polarized mirror sensor (PH1 Dark-ON → X1); X1 NC drops MC1 when blocked'),
       build: beltSensorStop,
     },
     { id: 'sensor-oneshot', name: tr('센서 감지 → 솔밸브 3초만 (인터벌 타이머)', 'Sensor → solenoid for 3 s (interval timer)'), desc: tr('감지하면 바로 켜지고 3초 뒤 꺼짐 (계속 감지해도). 감지가 짧으면 그때 꺼짐', 'On at once, off after 3 s even if still detecting'), build: sensorOneShot },
