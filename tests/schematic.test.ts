@@ -37,7 +37,7 @@ describe('wiring diagram → schematic', () => {
 
   it('says what it could not draw (devices without a schematic symbol)', () => {
     const noted = realExamples.filter((ex) => toSchematic(ex.build()).notes.length).map((ex) => ex.id);
-    expect(noted.sort()).toEqual(['belt-dc-sensor', 'blower-timer', 'counter', 'ctrl-transformer', 'dc-motor-rev', 'dc-plc-wiring', 'earth-fault', 'eocr-motor', 'freezer-defrost', 'motor-2speed', 'motor1-rev', 'oven-pid', 'pid-learn', 'pir-light', 'plc-panel', 'soft-start', 'sol-alternate', 'street-photo', 'substation', 'tc-heater', 'temp-alarm', 'tsw-light', 'tsw-panel', 'vfd-fwd-rev', 'vfd-pot', 'water-heater', 'water-supply']);
+    expect(noted.sort()).toEqual(['belt-1p-npn', 'belt-1p-pnp', 'belt-dc-sensor', 'blower-timer', 'counter', 'ctrl-transformer', 'dc-motor-rev', 'dc-plc-wiring', 'earth-fault', 'eocr-motor', 'freezer-defrost', 'motor-2speed', 'motor1-rev', 'oven-pid', 'pid-learn', 'pir-light', 'plc-panel', 'soft-start', 'sol-alternate', 'street-photo', 'substation', 'tc-heater', 'temp-alarm', 'tsw-light', 'tsw-panel', 'vfd-fwd-rev', 'vfd-pot', 'water-heater', 'water-supply']);
     expect(toSchematic(circuitExamples().find((e) => e.id === 'counter')!.build()).notes[0]).toContain('카운터 (C1)');
   });
 

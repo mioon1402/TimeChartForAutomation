@@ -3512,6 +3512,114 @@ function beltSensorStop(): Circuit {
   return b.done();
 }
 
+/**
+ * 단상 AC 220V 컨베이어 벨트 끝단 미러 센서 자동 정지 · 바로 재가동 (PLC 없음 · 릴레이 1개, NPN / PNP 비교):
+ *  - 좌측 패널 [DC 24V 제어부]: SMPS → 퓨즈 F1(2A) → 미러 광전 센서 PH1 (3선식 NPN 또는 PNP · Dark-ON) → MY2N 릴레이 X1 코일(14+/13−) + 환류 다이오드 D1 · 감지등 YL1 (12-8)
+ *  - 우측 패널 [AC 220V 동력부]: 누전차단기 CB1(10A) → 비상정지 EMS(11-12 b) → 운전 스위치 SS1(23-24) → X1 b접점(9-1 NC) → 단상 컨베이어 모터 M1(A/C) ∥ 운전등 GL1
+ *  - 동작: 평상시(물체 없음) 벨트 계속 가동 → 물체 감지(PH1 ON → X1 ON → 9-1 열림) 즉시 정지 → 물체 제거(PH1 OFF → X1 OFF → 9-1 닫힘) 바로 자동 재가동.
+ *  - 핀 번호 참고: 오므론 MY2N (소켓 PYF08A) = 코일 14(+)·13(−), 1극 9(COM)·1(NC)·5(NO), 2극 12(COM)·4(NC)·8(NO) / 오므론 LY2N (소켓 PTF08A) = 코일 7·8, 1극 5(COM)·1(NC)·3(NO)
+ */
+function beltSinglePhaseMirror(npn: boolean): Circuit {
+  const b = new Builder();
+  const mode = npn ? 'NPN' : 'PNP';
+
+  // 좌·우 구역 테두리 (좌측: DC 24V 제어부 / 우측: AC 220V 동력부)
+  b.part('r_panel', 0, 2, 'DC24', { name: tr(`DC 24V 제어부 (${mode} 미러 센서 · 릴레이)`, `DC 24 V Control (${mode} mirror sensor & relay)`), w: 36, h: 52 });
+  b.part('r_panel', 40, 2, 'AC220', { name: tr('AC 220V 동력부 (단상 컨베이어 벨트)', 'AC 220 V Power (1-ph conveyor belt)'), w: 32, h: 52 });
+
+  // ── 좌측: DC 24V 제어부 ──
+  const smps = b.part('r_smps', 8, 10, 'SMPS', { name: 'DC 24V 2A' });
+  const f1 = b.part('r_fuse', 19, 10, 'F1', { name: tr('DC 24V 퓨즈', '24 V DC fuse'), amps: 2 });
+  const ph1 = b.part('r_prox', 10, 27, 'PH1', {
+    name: tr(`미러 센서 (${mode} · Dark-ON)`, `Mirror sensor (${mode}, Dark-ON)`),
+    sense: 'photo',
+    ...(npn ? { npn: true } : {}),
+  });
+  const yl1 = b.part('r_lamp', 20, 27, 'YL1', { name: tr('물체 감지 (정지)', 'Detected (stop)'), color: 'yellow', spec: 'LED DC 24V', watt: 0.5 });
+  const x1 = b.part('r_my2', 29, 27, 'X1', { name: tr('MY2N DC24V (14+·13−)', 'MY2N 24V DC (14+/13-)'), spec: tr('코일 DC 24V', 'coil DC 24V') });
+  const d1 = b.part('r_diode', 29, 41, 'D1', { name: tr('X1 환류 (1N4007)', 'X1 flyback (1N4007)') });
+  const nb0 = b.part('r_nbar', 6, 48, 'NB0', { n: npn ? 4 : 5, pole: '0V', name: tr('DC 0V 바', 'DC 0V bar') });
+
+  // ── 우측: AC 220V 동력부 (단상) ──
+  const tL = b.part('r_term', 45, 0, '', { pole: 'L' });
+  const tN = b.part('r_term', 47, 0, '', { pole: 'N' });
+  const tPE = b.part('r_term', 51, 0, '', { pole: 'PE' });
+  const cb1 = b.part('r_mcb2', 46, 10, 'CB1', { name: tr('주 누전차단기', 'Main RCD'), spec: 'AC 220V 10A', amps: 10, elb: true, idn: 30 });
+  const ems = b.part('r_estop', 56, 10, 'EMS', { name: tr('비상정지 (b)', 'E-stop (NC)') });
+  const ss1 = b.part('r_ss', 64, 10, 'SS1', { name: tr('벨트 운전', 'Belt run') });
+  const gl1 = b.part('r_lamp', 64, 25, 'GL1', { name: tr('벨트 운전등', 'Belt running'), color: 'green', spec: 'AC 220V' });
+  const m1 = b.part('r_motor1', 54, 38, 'M1', { name: tr('단상 벨트 모터 (90 W)', '1-ph belt motor (90 W)'), spec: 'AC 220V 90W' });
+  const peb = b.part('r_nbar', 48, 48, 'PEB', { n: 3, pole: 'PE', name: tr('접지 바', 'Earth bar') });
+
+  b.part('text', 0, -5, '', {
+    text: tr(
+      `단상 AC 220V 벨트 끝단 미러 센서 자동 정지 · 바로 재가동 (${mode}, PLC 없음 · MY2N 릴레이 1개): 좌측 DC 24V 제어부 / 우측 AC 220V 동력부`,
+      `1-ph 220 V AC belt end mirror-sensor stop & auto-resume (${mode}, no PLC, 1 MY2N relay): Left DC 24 V control / Right AC 220 V power`,
+    ),
+  });
+  [
+    tr(`▶ ${mode} 미러 센서 결선 핵심 (MY2N 소켓 PYF08A 기준)`, `▶ ${mode} mirror sensor wiring (MY2N / PYF08A socket)`),
+    npn
+      ? tr('① NPN: 갈(BN)→+24V, 청(BU)→0V, 흑(BK)→X1 코일 13(−), 코일 14(+)에 상시 +24V', '① NPN: BN→+24V, BU→0V, BK→X1 coil 13(-), coil 14(+) tied to +24V')
+      : tr('① PNP: 갈(BN)→+24V, 청(BU)→0V, 흑(BK)→X1 코일 14(+), 코일 13(−)에 상시 0V', '① PNP: BN→+24V, BU→0V, BK→X1 coil 14(+), coil 13(-) tied to 0V'),
+    tr('② 릴레이 핀 구분: MY2N = 코일 14(+)·13(−) / 9(COM)·1(NC)·5(NO)  |  LY2N = 코일 7·8 / 5(COM)·1(NC)·3(NO)', '② Pinout: MY2N coil 14(+)/13(-) & 9-1-5 | LY2N coil 7/8 & 5-1-3'),
+    tr('③ 평상시 X1 OFF → 9-1(NC) 닫힘 → 벨트 가동 / 감지 시 X1 ON → 9-1 열림 → 즉시 정지 / 제거 시 바로 재가동', '③ Idle: X1 OFF → 9-1(NC) closed → runs; Detected: X1 ON → stops; Cleared: auto-resumes'),
+    tr('※ 모터 200 W 이상·빈번한 기동정지 시: X1 9-1(NC)로 모터 직접 차단 대신 마그네틱 접촉기(MC) 코일을 제어하세요', '※ For motors ≥ 200 W or frequent starts/stops: switch an MC coil with X1 9-1 instead of the motor directly'),
+  ].forEach((t, k) => b.part('text', 0, 56 + k * 2, '', { text: t }));
+
+  routeNets(b, npn ? 'belt-1p-npn' : 'belt-1p-pnp', () => {
+    const nets: NetList = [];
+    const net = (color: WireColor, ...pins: NetPin[]) => nets.push([color, pins]);
+
+    // 1) AC 220V 전원 인입 · SMPS 1차 · 동력부
+    net('brown', [tL, ''], [cb1, '1']);
+    net('blue', [tN, ''], [cb1, '3']);
+    net('brown', [cb1, '2'], [smps, 'L'], [ems, '11']);
+    net('blue', [cb1, '4'], [smps, 'N'], [m1, 'C'], [gl1, 'X2']);
+    // AC 220V 동력 제어 (노랑): EMS(11-12 b) → SS1(23-24) → X1(9 COM - 1 NC) → M1(A) ∥ GL1
+    net('yellow', [ems, '12'], [ss1, '23']);
+    net('yellow', [ss1, '24'], [x1, '9']);
+    net('yellow', [x1, '1'], [m1, 'A'], [gl1, 'X1']);
+
+    // 2) DC 24V 제어부 (좌측): SMPS → F1(2A) → PH1(NPN/PNP) → X1 코일(14+/13−) + D1 · YL1
+    net('red', [smps, '+V'], [f1, '1']);
+    net('blue', [smps, '-V'], [nb0, '1']);
+    net('blue', [ph1, 'BU'], [nb0, '2']);
+    net('orange', [x1, '8'], [yl1, 'X1']);
+    if (npn) {
+      // NPN: 코일 14(+) 와 D1 K 에 상시 +24V, 센서 흑색(BK) 이 코일 13(−) 을 0V 로 당김
+      net('red', [f1, '2'], [ph1, 'BN'], [x1, '12'], [x1, '14'], [d1, 'K']);
+      net('black', [ph1, 'BK'], [x1, '13'], [d1, 'A']);
+      net('blue', [yl1, 'X2'], [nb0, '3']);
+    } else {
+      // PNP: 센서 흑색(BK) 이 코일 14(+) 에 +24V 를 공급, 코일 13(−) 과 D1 A 는 상시 0V
+      net('red', [f1, '2'], [ph1, 'BN'], [x1, '12']);
+      net('black', [ph1, 'BK'], [x1, '14'], [d1, 'K']);
+      net('blue', [x1, '13'], [d1, 'A'], [nb0, '3']);
+      net('blue', [yl1, 'X2'], [nb0, '4']);
+    }
+
+    // 3) 접지 (PE / FG)
+    net('gy', [tPE, ''], [peb, '1']);
+    net('gy', [smps, 'FG'], [peb, '2']);
+    net('gy', [m1, 'PE'], [peb, '3']);
+    return nets;
+  });
+
+  b.op(500, 'SS1', 'on', tr('운전 스위치 ON (평상시 벨트 계속 가동)', 'Run switch ON (belt runs continuously)'));
+  b.op(1500, 'PH1', 'on', tr('헤드레스트 감지 → 벨트 즉시 정지', 'Headrest detected → belt stops'));
+  b.op(2000, 'PH1', 'off', tr('헤드레스트 제거 → 바로 자동 재가동', 'Headrest removed → auto-resumes'));
+  b.op(1500, 'PH1', 'on', tr('다음 물체 감지 → 다시 정지', 'Next part detected → stops again'));
+  b.op(1500, 'PH1', 'off', tr('물체 제거 → 바로 재가동', 'Part removed → auto-resumes'));
+  b.op(1500, 'EMS', 'on', tr('비상정지', 'E-stop'));
+  b.op(1000, 'SS1', 'off', tr('운전 스위치 OFF (복귀 준비)', 'Run switch OFF before reset'));
+  b.op(1000, 'EMS', 'off', tr('비상정지 해제 (정지 유지)', 'E-stop released (stays stopped)'));
+
+  const c = b.done();
+  c.system = '1p2w';
+  return c;
+}
+
 export type ExampleGroup = 'motor' | 'panel' | 'temp' | 'home' | 'power' | 'basic';
 
 /** 예제 메뉴의 묶음 (차례대로) */
@@ -3534,6 +3642,8 @@ const EXAMPLE_GROUP: Record<string, ExampleGroup> = {
   'star-delta': 'motor',
   'motor-jog-run': 'motor',
   'motor-ls-stop': 'motor',
+  'belt-1p-npn': 'motor',
+  'belt-1p-pnp': 'motor',
   'belt-dc-sensor': 'motor',
   'belt-ac-sensor': 'motor',
   'motor-fwd-rev': 'motor',
@@ -3609,6 +3719,18 @@ export function circuitExamples(): CircuitExample[] {
     { id: 'motor-2place', name: tr('전동기: 2개소 (다점) 제어', 'Motor: two-place control'), desc: tr('조작반과 현장 두 곳에서 기동 · 정지. 정지 버튼은 직렬, 기동 버튼은 병렬', 'Start and stop from two places: stops in series, starts in parallel'), build: motorTwoPlace },
     { id: 'motor-jog-run', name: tr('전동기: 조그 + 연속 운전 (보조 릴레이)', 'Motor: jog and run (auxiliary relay)'), desc: tr('기동은 보조 릴레이가 기억해 연속 운전, 조그 버튼은 누르는 동안만. 각형 릴레이 소켓 배선', 'Run is held by an auxiliary relay; jog works only while pressed'), build: motorJogRun },
     { id: 'motor-ls-stop', name: tr('전동기: 리밋 스위치 자동 정지', 'Motor: limit switch stop'), desc: tr('자기유지로 돌다가 끝 위치의 리밋 스위치 (b접점) 가 열리면 스스로 정지', 'Self-holding run that stops when the limit switch (NC) opens'), build: motorLimitStop },
+    {
+      id: 'belt-1p-npn',
+      name: tr('단상 벨트 끝단 미러 센서 자동 정지 · 바로 재가동 (NPN · 릴레이 1개)', '1-ph belt end mirror-sensor stop & auto-resume (NPN, 1 relay)'),
+      desc: tr('PLC 없음 · 좌측 DC 24V 제어부(SMPS · NPN 미러 센서 · MY2N 코일 14+·13−) / 우측 AC 220V 동력부(단상 모터 · X1 9-1 NC). 감지 시 정지 · 제거 시 바로 재가동', 'No PLC: Left DC 24 V control (SMPS, NPN mirror sensor, MY2N coil 14+/13-) / Right AC 220 V 1-ph motor via X1 9-1 NC; stops on detect, auto-resumes on clear'),
+      build: () => beltSinglePhaseMirror(true),
+    },
+    {
+      id: 'belt-1p-pnp',
+      name: tr('단상 벨트 끝단 미러 센서 자동 정지 · 바로 재가동 (PNP · 릴레이 1개)', '1-ph belt end mirror-sensor stop & auto-resume (PNP, 1 relay)'),
+      desc: tr('PLC 없음 · 좌측 DC 24V 제어부(SMPS · PNP 미러 센서 · MY2N 코일 14+·13−) / 우측 AC 220V 동력부(단상 모터 · X1 9-1 NC). NPN 예제와 코일 결선 비교', 'No PLC: Left DC 24 V control (SMPS, PNP mirror sensor, MY2N coil 14+/13-) / Right AC 220 V 1-ph motor via X1 9-1 NC; compare coil wiring with NPN'),
+      build: () => beltSinglePhaseMirror(false),
+    },
     {
       id: 'belt-dc-sensor',
       name: tr('벨트 끝단 미러 센서 자동 정지: DC 24V 편광 광전형 (SMPS · 안전·표준)', 'Belt end mirror-sensor stop: 24 V DC polarized photo (SMPS, standard)'),

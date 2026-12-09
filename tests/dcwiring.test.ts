@@ -198,5 +198,56 @@ describe('벨트 끝단 센서 자동 정지 예제 (DC 24V 광전 · AC 2선식
     const ac = circuitExamples().find((e) => e.id === 'belt-ac-sensor')!.build();
     expect(toSchematic(ac).notes).toEqual([]);
   });
+
+  for (const [id, expectNpn] of [
+    ['belt-1p-npn', true],
+    ['belt-1p-pnp', false],
+  ] as const) {
+    it(`${id}: 단상 AC 220V 벨트 · ${expectNpn ? 'NPN' : 'PNP'} 미러 센서 — 평상시 가동 · 감지 즉시 정지 · 제거 시 바로 재가동`, () => {
+      const ex = circuitExamples().find((e) => e.id === id)!;
+      const c = ex.build();
+      const model = new CircuitModel(c);
+      const res = runScenario(c, model);
+
+      expect(c.system).toBe('1p2w');
+      expect(verifyWiring(c, model)).toEqual([]);
+      expect(checkCircuit(c, model)).toEqual([]);
+      expect(res.warnings).toEqual([]);
+      expect(c.wires.filter((w) => w.a[0] !== w.b[0] && w.a[1] !== w.b[1])).toEqual([]);
+
+      // 좌측 DC 24V / 우측 AC 220V 패널 분리 확인
+      const panels = c.parts.filter((p) => p.type === 'r_panel');
+      expect(panels.map((p) => p.tag)).toEqual(['DC24', 'AC220']);
+      expect(c.parts.find((p) => p.tag === 'PH1')?.npn ?? false).toBe(expectNpn);
+
+      const real = c.parts.filter((p) => p.type !== 'text' && p.type !== 'r_panel');
+      for (let i = 0; i < real.length; i++) {
+        const a = partBox(real[i]);
+        for (let j = i + 1; j < real.length; j++) {
+          const b = partBox(real[j]);
+          expect(a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]).toBe(false);
+        }
+      }
+
+      // 0.5 s 가동 → 2 s 감지 정지 → 4 s 제거 바로 재가동 → 5.5 s 재감지 정지 → 7 s 제거 바로 재가동 → 8.5 s 비상정지
+      expect(edges(res, 'mot:M1')).toEqual([
+        { t: 0, v: '0' },
+        { t: 500, v: 'FWD' },
+        { t: 2000, v: '0' },
+        { t: 4000, v: 'FWD' },
+        { t: 5500, v: '0' },
+        { t: 7000, v: 'FWD' },
+        { t: 8500, v: '0' },
+      ]);
+      expect(edges(res, 'load:YL1')).toEqual([
+        { t: 0, v: 0 },
+        { t: 2000, v: 1 },
+        { t: 4000, v: 0 },
+        { t: 5500, v: 1 },
+        { t: 7000, v: 0 },
+      ]);
+      expect(times(res, 'coil:X1')).toEqual([0, 2000, 4000, 5500, 7000]);
+    });
+  }
 });
 
