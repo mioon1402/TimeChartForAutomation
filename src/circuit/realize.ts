@@ -138,9 +138,16 @@ export function toWiring(c: Circuit, opts: { wires?: boolean } = {}): WiringResu
     const b = gfind(find(k.b));
     if (a !== b) group.set(a, b);
   }
+  const allPoles: [string, number][] = [
+    ...poleNet,
+    ...model.smpsList.flatMap((s): [string, number][] => [
+      ['+24V', s.outP],
+      ['0V', s.outM],
+    ]),
+  ];
   const polesOf = (n: number) => {
     const g = gfind(find(n));
-    return new Set([...poleNet].filter(([, m]) => gfind(find(m)) === g).map(([id]) => id));
+    return new Set(allPoles.filter(([, m]) => gfind(find(m)) === g).map(([id]) => id));
   };
   const isDc = (n: number) => [...polesOf(n)].some((id) => id === '+24V' || id === '0V');
   // 전선 색: 차단기 · 퓨즈 · THR 주접점만 지나 닿는 극 ([검사] 의 전선 색 검사와 같은 기준). 원래 그림의 전선에 색이 있으면 그 색
@@ -161,7 +168,7 @@ export function toWiring(c: Circuit, opts: { wires?: boolean } = {}): WiringResu
   }
   const feedPoles = (n: number) => {
     const g = ffind(find(n));
-    return new Set([...poleNet].filter(([, m]) => ffind(find(m)) === g).map(([id]) => id));
+    return new Set(allPoles.filter(([, m]) => ffind(find(m)) === g).map(([id]) => id));
   };
   const drawn = new Map<number, Map<string, number>>();
   for (const w of c.wires) {

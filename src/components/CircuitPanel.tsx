@@ -1271,7 +1271,16 @@ function PropsPane({
           {p.type === 'r_nbar' && (
             <div className="grid2">
               <Field label={tr('쓰임', 'Use')}>
-                <Select value={p.pole === 'PE' ? 'PE' : 'N'} onChange={(v: 'N' | 'PE') => set({ pole: v })} options={[{ value: 'N', label: tr('중성선 바 (N)', 'Neutral bar (N)') }, { value: 'PE', label: tr('접지 바 (PE)', 'Earth bar (PE)') }]} />
+                <Select
+                  value={p.pole === 'PE' || p.pole === '+24V' || p.pole === '0V' ? p.pole : 'N'}
+                  onChange={(v: 'N' | 'PE' | '+24V' | '0V') => set({ pole: v })}
+                  options={[
+                    { value: 'N', label: tr('중성선 바 (N)', 'Neutral bar (N)') },
+                    { value: 'PE', label: tr('접지 바 (PE)', 'Earth bar (PE)') },
+                    { value: '+24V', label: tr('직류 분배 바 (+24V)', 'DC +24V bar') },
+                    { value: '0V', label: tr('직류 공통 바 (0V)', 'DC 0V bar') },
+                  ]}
+                />
               </Field>
               <Field label={tr('나사 수', 'Screws')} hint={tr('모두 한 막대에 이어져 있습니다', 'all on one bar')}>
                 <NumberInput value={p.n ?? 6} min={2} max={40} onChange={(v) => set({ n: Math.max(2, v ?? 6) })} />
