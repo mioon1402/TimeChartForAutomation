@@ -194,9 +194,10 @@ describe('PLC engine bug fixes', () => {
   });
 
   it('does not misclassify clock relays as alwaysOn and tolerates cyclic aliases', () => {
-    const p1 = parseIl('LD SM412\nOUT M10', 'mitsubishi');
+    const p1 = parseIl('LD X0\nAND SM412\nOUT M10\nLD X0\nAND SM400\nOUT M11', 'mitsubishi');
     const a1 = resolveAliases(p1.instrs, 'mitsubishi');
-    expect(a1.get('M10')?.kind).not.toBe('alwaysOn');
+    expect(a1.has('M10')).toBe(false);
+    expect(a1.get('M11')?.source).toBe('X0');
     const p2 = parseIl('LD M1\nOUT M2\nLD M2\nOUT M1', 'mitsubishi');
     expect(() => resolveAliases(p2.instrs, 'mitsubishi')).not.toThrow();
   });
@@ -376,7 +377,8 @@ describe('Model, I/O, Store & Learn bug fixes', () => {
     }
     const dup = duplicateAction(spec, 0);
     expect(dup.actions[0].id).not.toBe(dup.actions[1].id);
-    expect(moveItem([1, 2], 5, 0)).toEqual([1, 2]);
+    expect(moveItem([1, 2], -1, 1)).toEqual([1, 2]);
+    expect(moveItem([1, 2], 2, -1)).toEqual([1, 2]);
 
     const p = createProject();
     p.settings.duration = 1000;
@@ -399,7 +401,8 @@ describe('Model, I/O, Store & Learn bug fixes', () => {
     expect(st1.sheets[0].id).not.toBe(st1.sheets[1].id);
 
     // Out-of-bounds moveSheet is ignored
-    s.moveSheet(10, 0);
+    s.moveSheet(-1, 1);
+    s.moveSheet(2, -1);
     expect(useStore.getState().sheets).toHaveLength(2);
 
     // setZoom ignores NaN
