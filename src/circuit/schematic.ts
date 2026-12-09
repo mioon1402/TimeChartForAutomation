@@ -523,7 +523,7 @@ export function toSchematic(c: Circuit): SchematicResult {
       const p = k.part;
       const sym: Sym = { type: 'prox', tag: p.tag.trim(), extra: { ...(p.sense ? { sense: p.sense } : {}), ...(p.npn ? { npn: true } : {}), ...(p.cyl ? { cyl: p.cyl, end: p.end } : {}) } };
       if (p.npn) {
-        notes.push(tr(`${p.tag}: NPN 센서는 회로도에서 PNP 처럼 그렸습니다 (출력이 0V 쪽)`, `${p.tag}: NPN sensor drawn like a PNP`));
+        notes.push(tr(`${p.tag || 'PX'}: NPN 센서는 회로도 변환을 지원하지 않아 그리지 않았습니다 (출력이 0V 쪽)`, `${p.tag || 'PX'}: NPN sensor is not supported in schematic conversion and was left out`));
         continue;
       }
       contacts.push({ id: eid++, a: node(k.a), b: node(k.b), kind: 'prox', sym, src: p, bu: node(pinNet(p, 2)) });

@@ -15,19 +15,30 @@ export interface SignalStats {
   changes: number;
 }
 
+function minMax(arr: number[]): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of arr) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
+}
+
 export function signalStats(sig: Signal, duration: number): SignalStats {
   const pts = effectivePoints(sig, duration);
   const on = sig.kind === 'bit' || sig.kind === 'clock' ? levelIntervals(pts, duration, 1) : [];
   const widths = on.map((i) => i.end - i.start);
   const onTotal = widths.reduce((a, b) => a + b, 0);
   const falls = edgeTimes(pts, 'fall').filter((t) => t <= duration);
+  const [minW, maxW] = widths.length ? minMax(widths) : [null, null];
   return {
     onCount: on.length,
     onTotal,
     firstOn: on.length ? on[0].start : null,
     lastOff: falls.length ? falls[falls.length - 1] : null,
-    minOn: widths.length ? Math.min(...widths) : null,
-    maxOn: widths.length ? Math.max(...widths) : null,
+    minOn: minW,
+    maxOn: maxW,
     avgOn: widths.length ? onTotal / widths.length : null,
     duty: duration > 0 ? onTotal / duration : 0,
     changes: Math.max(0, pts.filter((p) => p.t < duration).length - 1),
@@ -56,7 +67,7 @@ export function measureDelays(
   const toTimes = edgeTimes(effectivePoints(b, d), toEdge).filter((t) => t <= d);
   return fromTimes.map((f) => {
     const hit = toTimes.find((t) => t >= f - 1e-6 && !(a.id === b.id && t === f));
-    return { from: f, to: hit ?? null, delay: hit !== undefined ? hit - f : null };
+    return { from: f, to: hit ?? null, delay: hit !== undefined ? Math.max(0, hit - f) : null };
   });
 }
 
@@ -120,11 +131,12 @@ export function checkRule(project: Project, rule: TimingRule): RuleResult {
         }
       }
       const delays = ms.filter((m) => m.delay !== null).map((m) => m.delay!) as number[];
-      const measured = delays.length
-        ? delays.length === 1
-          ? fmt(delays[0])
-          : `${fmt(Math.min(...delays))} ~ ${fmt(Math.max(...delays))}`
-        : '응답 없음';
+      let measured = '응답 없음';
+      if (delays.length === 1) measured = fmt(delays[0]);
+      else if (delays.length > 1) {
+        const [lo, hi] = minMax(delays);
+        measured = `${fmt(lo)} ~ ${fmt(hi)}`;
+      }
       return { rule, status: violations.length ? 'fail' : 'ok', measured, violations };
     }
     case 'exclusive': {
@@ -160,7 +172,8 @@ export function checkRule(project: Project, rule: TimingRule): RuleResult {
         }
       }
       const ws = ivs.map((iv) => iv.end - iv.start);
-      const measured = ws.length === 1 ? fmt(ws[0]) : `${fmt(Math.min(...ws))} ~ ${fmt(Math.max(...ws))}`;
+      const [loW, hiW] = minMax(ws);
+      const measured = ws.length === 1 ? fmt(ws[0]) : `${fmt(loW)} ~ ${fmt(hiW)}`;
       return { rule, status: violations.length ? 'fail' : 'ok', measured, violations };
     }
     case 'cycle': {
@@ -173,6 +186,8 @@ export function checkRule(project: Project, rule: TimingRule): RuleResult {
         violations: ok ? [] : [{ t0: c.start, t1: c.end, message: `사이클 ${fmt(c.total)} > 목표 ${fmt(rule.max)}`, signalIds: [] }],
       };
     }
+    default:
+      return { rule, status: 'na', measured: '-', violations: [] };
   }
 }
 
@@ -193,12 +208,19 @@ export interface CycleSummary {
 export function cycleSummary(project: Project): CycleSummary {
   const steps = [...project.steps].sort((a, b) => a.start - b.start);
   if (steps.length) {
-    const start = Math.min(...steps.map((s) => s.start));
-    const end = Math.max(...steps.map((s) => s.end));
-    const total = end - start;
-    const rows = steps.map((s) => ({ step: s, duration: s.end - s.start, share: total > 0 ? (s.end - s.start) / total : 0 }));
+    let start = Infinity;
+    let end = -Infinity;
+    for (const s of steps) {
+      if (s.start < start) start = s.start;
+      if (s.end > end) end = s.end;
+    }
+    const total = Math.max(0, end - start);
+    const rows = steps.map((s) => {
+      const dur = Math.max(0, s.end - s.start);
+      return { step: s, duration: dur, share: total > 0 ? dur / total : 0 };
+    });
     const longest = rows.reduce<(typeof rows)[number] | null>((m, r) => (!m || r.duration > m.duration ? r : m), null);
-    return { start, end, total, basis: 'steps', steps: rows, longest: longest?.step ?? null };
+    return { start, end: Math.max(end, start), total, basis: 'steps', steps: rows, longest: longest?.step ?? null };
   }
   const d = project.settings.duration;
   let start = Number.POSITIVE_INFINITY;
@@ -206,7 +228,7 @@ export function cycleSummary(project: Project): CycleSummary {
   for (const s of project.signals) {
     if (s.kind === 'clock') continue;
     const pts = s.points;
-    if (pts.length > 1) {
+    if (pts.length > 1 && pts[1].t <= d) {
       start = Math.min(start, pts[1].t);
       end = Math.max(end, Math.min(lastChange(pts), d));
     }
@@ -288,7 +310,7 @@ const INDICATOR_RE = /램프|LAMP|RUNLA|LED|부저|BUZZ|\bBZ\b|경광|표시등|
  *  - 스텝 이름은 동작 출력 → 속도 출력 → 설명 있는 출력 순으로 두 개까지, 아무것도 없으면 "대기"
  */
 export function stepsFromOutputs(tracks: OutputTrack[], until: number): Step[] {
-  if (until <= 0) return [];
+  if (!Number.isFinite(until) || until <= 0) return [];
   const eps = 1e-9;
   const info = new Map<string, { total: number; on: Interval[] }>();
   const used = tracks.filter((tr) => {

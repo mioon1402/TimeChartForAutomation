@@ -94,9 +94,14 @@ export function lex(src: string): LexResult {
       continue;
     }
     // 숫자 (16#FF, 2#1010, 1.5E3)
-    const based = /^(2|8|16)#([0-9A-Fa-f_]+)/.exec(src.slice(i, i + 40));
+    const based = /^(2|8|16)#([0-9A-Za-z_]+)/.exec(src.slice(i, i + 40));
     if (based) {
-      toks.push({ k: 'num', v: based[0], num: parseInt(based[2].replace(/_/g, ''), parseInt(based[1], 10)), line });
+      const radix = parseInt(based[1], 10);
+      const digits = based[2].replace(/_/g, '');
+      const valid = radix === 2 ? /^[01]+$/.test(digits) : radix === 8 ? /^[0-7]+$/.test(digits) : /^[0-9A-Fa-f]+$/.test(digits);
+      const val = valid ? parseInt(digits, radix) : NaN;
+      if (!valid || !Number.isFinite(val)) errors.push({ line, message: `잘못된 진법 상수 ${based[0]}`, severity: 'error' });
+      toks.push({ k: 'num', v: based[0], num: Number.isFinite(val) ? val : 0, line });
       i += based[0].length;
       continue;
     }
@@ -404,7 +409,7 @@ export function parseSt(src: string): StProgram {
       if (t.k === 'num') return neg ? -(t.num ?? 0) : t.num ?? 0;
       // 상수 이름은 선언의 초기값으로 해석
       const decl = decls.find((d) => d.name.toUpperCase() === t.v.toUpperCase());
-      if (decl?.init?.k === 'num') return decl.init.v;
+      if (decl?.init?.k === 'num') return neg ? -decl.init.v : decl.init.v;
       throw new ParseError(`CASE 라벨에는 정수가 필요합니다 (${t.v})`, t.line);
     };
     for (;;) {
@@ -699,8 +704,10 @@ export class StRuntime implements PlcRuntime {
   /** 주소 → 변수 키 (%IX0.0 → START) */
   alias = new Map<string, string>();
   warnings: string[] = [];
+  aborted = false;
   private warned = new Set<string>();
   private t = 0;
+  private scanSteps = 0;
 
   constructor(private prog: StProgram) {
     for (const d of prog.decls) {
@@ -739,6 +746,7 @@ export class StRuntime implements PlcRuntime {
       if (typeof part === 'string') s += part;
       else s += `[${Math.trunc(Number(this.eval(part)))}]`;
     }
+    if (s.startsWith('%')) return this.key(s);
     const dot = s.indexOf('.');
     const head = dot < 0 ? s : s.slice(0, dot);
     const tail = dot < 0 ? '' : s.slice(dot);
@@ -749,6 +757,7 @@ export class StRuntime implements PlcRuntime {
     const k = this.lookupKey(d);
     const ty = this.types.get(k);
     if (ty !== undefined) return isBoolType(ty) ? 'bit' : 'word';
+    if (/^%[IQM][BWDL]/i.test(k)) return 'word';
     if (/\.(Q|QU|QD|Q1|IN|CU|CD|CLK)$/.test(k)) return 'bit';
     if (/\.(ET|CV|PT|PV)$/.test(k)) return 'word';
     const v = this.vars.get(k);
@@ -796,6 +805,7 @@ export class StRuntime implements PlcRuntime {
   }
 
   private set(k: string, v: Val) {
+    if (typeof v === 'number' && !Number.isFinite(v)) v = 0;
     const dot = k.indexOf('.');
     if (dot > 0 && !k.startsWith('%')) {
       const inst = this.fbs.get(k.slice(0, dot));
@@ -936,24 +946,45 @@ export class StRuntime implements PlcRuntime {
 
   private callFn(name: string, args: Expr[]): Val {
     const v = args.map((a) => this.eval(a));
-    const n = (i: number) => Number(v[i] ?? 0);
+    const n = (i: number) => {
+      const x = Number(v[i] ?? 0);
+      return Number.isFinite(x) ? x : 0;
+    };
     switch (name) {
       case 'ABS':
         return Math.abs(n(0));
-      case 'MIN':
-        return Math.min(...v.map(Number));
-      case 'MAX':
-        return Math.max(...v.map(Number));
+      case 'MIN': {
+        if (!v.length) return 0;
+        let m = n(0);
+        for (let i = 1; i < v.length; i++) {
+          const x = n(i);
+          if (x < m) m = x;
+        }
+        return m;
+      }
+      case 'MAX': {
+        if (!v.length) return 0;
+        let m = n(0);
+        for (let i = 1; i < v.length; i++) {
+          const x = n(i);
+          if (x > m) m = x;
+        }
+        return m;
+      }
       case 'LIMIT':
         return Math.min(Math.max(n(1), n(0)), n(2));
       case 'SEL':
-        return v[0] ? v[2] : v[1];
-      case 'MUX':
-        return v[1 + Math.trunc(n(0))] ?? 0;
+        return (v[0] ? v[2] : v[1]) ?? 0;
+      case 'MUX': {
+        const idx = Math.trunc(n(0));
+        return idx >= 0 && 1 + idx < v.length ? v[1 + idx] : 0;
+      }
       case 'MOVE':
-        return v[0];
-      case 'SQRT':
-        return Math.sqrt(n(0));
+        return v[0] ?? 0;
+      case 'SQRT': {
+        const x = n(0);
+        return x < 0 ? 0 : Math.sqrt(x);
+      }
       case 'TRUNC':
         return Math.trunc(n(0));
       case 'ROUND':
@@ -962,8 +993,8 @@ export class StRuntime implements PlcRuntime {
     if (/_TO_/.test(name) || /^TO_/.test(name)) {
       const target = name.split('_TO_').pop()!.replace(/^TO_/, '');
       if (target === 'BOOL') return Boolean(v[0]);
-      if (/INT|WORD|BYTE/.test(target)) return Math.trunc(Number(v[0]));
-      return Number(v[0]);
+      if (/INT|WORD|BYTE/.test(target)) return Math.trunc(n(0));
+      return n(0);
     }
     this.warn(`지원하지 않는 함수 ${name}`);
     return 0;
@@ -1017,8 +1048,10 @@ export class StRuntime implements PlcRuntime {
             return a / b;
           case 'MOD':
             return b === 0 ? 0 : a % b;
-          case '**':
-            return Math.pow(a, b);
+          case '**': {
+            const r = Math.pow(a, b);
+            return Number.isFinite(r) ? r : 0;
+          }
           case '=':
             return a === b;
           case '<>':
@@ -1081,15 +1114,16 @@ export class StRuntime implements PlcRuntime {
         const k = this.resolve(s.v);
         const to = Number(this.eval(s.to));
         const by = s.by ? Number(this.eval(s.by)) : 1;
-        if (by === 0) {
+        if (by === 0 || !Number.isFinite(by) || !Number.isFinite(to)) {
           this.warn(`줄 ${s.line}: FOR BY 0`);
           break;
         }
         let guard = 0;
         for (let i = Number(this.eval(s.from)); by > 0 ? i <= to : i >= to; i += by) {
-          if (++guard > 10000) {
+          if (++guard > 10000 || ++this.scanSteps > 100000) {
             this.warn(`줄 ${s.line}: FOR 반복 한도 초과`);
-            break;
+            this.aborted = true;
+            throw new LoopCtl('return');
           }
           this.set(k, i);
           try {
@@ -1108,9 +1142,10 @@ export class StRuntime implements PlcRuntime {
         let guard = 0;
         for (;;) {
           if (s.k === 'while' && !this.eval(s.cond)) break;
-          if (++guard > 10000) {
+          if (++guard > 10000 || ++this.scanSteps > 100000) {
             this.warn(`줄 ${s.line}: 반복 한도 초과`);
-            break;
+            this.aborted = true;
+            throw new LoopCtl('return');
           }
           try {
             this.exec(s.body);
@@ -1140,6 +1175,7 @@ export class StRuntime implements PlcRuntime {
 
   scan(t: number, _scanIndex: number): void {
     this.t = t;
+    this.scanSteps = 0;
     try {
       this.exec(this.prog.body);
     } catch (e) {
@@ -1155,7 +1191,7 @@ export class StRuntime implements PlcRuntime {
   }
 
   displayName(k: string): string {
-    const dot = k.indexOf('.');
+    const dot = k.startsWith('%') ? -1 : k.indexOf('.');
     if (dot > 0) return (this.display.get(k.slice(0, dot)) ?? k.slice(0, dot)) + k.slice(dot);
     return this.display.get(k) ?? k;
   }
@@ -1184,7 +1220,7 @@ export function analyzeSt(prog: StProgram): { devices: DeviceInfo[]; caseSelecto
   };
 
   const touch = (key: string, mode: 'r' | 'w', line: number) => {
-    const dot = key.indexOf('.');
+    const dot = key.startsWith('%') ? -1 : key.indexOf('.');
     const base = dot > 0 ? key.slice(0, dot) : key;
     const decl = declByKey.get(base);
     const fb = decl ? fbTypeOf(decl.type) : null;
@@ -1202,6 +1238,7 @@ export function analyzeSt(prog: StProgram): { devices: DeviceInfo[]; caseSelecto
       const field = key.slice(dot + 1);
       type = /^(ET|CV)$/.test(field) ? 'word' : 'timer';
     } else if (decl && !isBoolType(decl.type)) type = 'word';
+    else if (!decl && /^%[IQM][BWDL]/i.test(key)) type = 'word';
     const k = name.toUpperCase();
     let d = info.get(k);
     if (!d) {
@@ -1285,11 +1322,15 @@ export function analyzeSt(prog: StProgram): { devices: DeviceInfo[]; caseSelecto
           if (s.els) walk(s.els);
           break;
         }
-        case 'for':
+        case 'for': {
+          const n = nameOf(s.v);
+          if (n) touch(n, 'w', s.line);
           walkExpr(s.from, s.line);
           walkExpr(s.to, s.line);
+          if (s.by) walkExpr(s.by, s.line);
           walk(s.body);
           break;
+        }
         case 'while':
           walkExpr(s.cond, s.line);
           walk(s.body);

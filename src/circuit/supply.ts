@@ -123,7 +123,7 @@ export interface SupplyProblem {
   partIds: string[];
 }
 
-const THREE_PHASE = new Set(['motor3', 'r_motor3', 'r_load3']);
+const THREE_PHASE = new Set(['motor3', 'r_motor3', 'r_motor6', 'r_load3']);
 
 /** 계통과 맞지 않는 전원 단자 · 기기 */
 export function supplyProblems(c: Circuit): SupplyProblem[] {

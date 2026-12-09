@@ -319,7 +319,11 @@ export function CircuitCanvas(props: CanvasProps) {
     const first = fitRef.current === -1;
     fitRef.current = props.fitKey;
     const [bx0, by0, bx1, by1] = circuitBounds(circuit);
-    const z = Math.min(1.6, Math.max(0.3, Math.min((el.clientWidth - 24) / ((bx1 - bx0) * G), (el.clientHeight - 24) / ((by1 - by0) * G))));
+    const bw = Math.max(bx1 - bx0, 1);
+    const bh = Math.max(by1 - by0, 1);
+    const cw = Math.max(el.clientWidth - 24, 100);
+    const ch = Math.max(el.clientHeight - 24, 100);
+    const z = Math.min(1.6, Math.max(0.3, Math.min(cw / (bw * G), ch / (bh * G))));
     const z2 = first ? Math.min(z, Math.max(zoom, 0.3)) : z;
     zoomAnchor.current = { gx: bx0 - 0.5, gy: by0 - 0.5, cx: 0, cy: 0 };
     if (Math.abs(z2 - zoom) > 1e-3) props.setZoom(z2);
@@ -360,12 +364,17 @@ export function CircuitCanvas(props: CanvasProps) {
     const ku = (e: KeyboardEvent) => {
       if (e.code === 'Space') spaceDown.current = false;
     };
+    const onBlur = () => {
+      spaceDown.current = false;
+    };
     window.addEventListener('keydown', kd);
     window.addEventListener('keyup', ku);
+    window.addEventListener('blur', onBlur);
     return () => {
       el.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', kd);
       window.removeEventListener('keyup', ku);
+      window.removeEventListener('blur', onBlur);
     };
   });
 
@@ -373,7 +382,7 @@ export function CircuitCanvas(props: CanvasProps) {
     if (e.button === 2) return;
     const g = toGrid(e);
     hoverCard(null, g);
-    (e.target as Element).setPointerCapture?.(e.pointerId);
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     if (e.button === 1 || spaceDown.current) {
       const el = wrapRef.current!;
       setD({ kind: 'pan', sx: e.clientX, sy: e.clientY, left: el.scrollLeft, top: el.scrollTop });

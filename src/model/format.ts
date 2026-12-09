@@ -12,6 +12,7 @@ export const DAY = 86400000;
 
 /** 하루 안의 시각 (ms) → "18:30" */
 export function formatClock(ms: number): string {
+  if (!Number.isFinite(ms)) return '--:--';
   const m = Math.round((((ms % DAY) + DAY) % DAY) / MINUTE) % 1440;
   return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 }
@@ -46,12 +47,20 @@ export function parseTime(input: string | number, defaultUnit: 'ms' | 's' | 'min
   let s = input.trim().toLowerCase().replace(/_/g, '');
   if (!s) return null;
   s = s.replace(/^(s5t|time|t|lt|ltime)#/, '');
-  const plain = /^-?\d+(\.\d+)?$/.test(s);
+  let sign = 1;
+  if (s.startsWith('-')) {
+    sign = -1;
+    s = s.slice(1).trim();
+  } else if (s.startsWith('+')) {
+    s = s.slice(1).trim();
+  }
+  const plain = /^\d+(\.\d+)?$/.test(s);
   if (plain) {
     const n = parseFloat(s);
-    return defaultUnit === 'h' ? n * HOUR : defaultUnit === 'min' ? n * MINUTE : defaultUnit === 's' ? n * 1000 : n;
+    const out = sign * (defaultUnit === 'h' ? n * HOUR : defaultUnit === 'min' ? n * MINUTE : defaultUnit === 's' ? n * 1000 : n);
+    return Number.isFinite(out) ? out : null;
   }
-  const re = /(-?\d+(?:\.\d+)?)\s*(ms|us|ns|min|d|h|m|s)/g;
+  const re = /(\d+(?:\.\d+)?)\s*(ms|us|ns|min|d|h|m|s)/g;
   let total = 0;
   let matched = '';
   let m: RegExpExecArray | null;
@@ -63,12 +72,15 @@ export function parseTime(input: string | number, defaultUnit: 'ms' | 's' | 'min
     matched += m[0];
   }
   if (!matched || matched.replace(/\s/g, '') !== s.replace(/\s/g, '')) return null;
-  return total;
+  const out = sign * total;
+  return Number.isFinite(out) ? out : null;
 }
 
 /** 1-2-5 계열로 적당한 눈금 간격 선택 */
 export function niceStep(pxPerMs: number, minPx = 60): number {
-  const raw = minPx / Math.max(pxPerMs, 1e-9);
+  const px = Number.isFinite(pxPerMs) ? Math.max(pxPerMs, 1e-9) : 1;
+  const mp = Number.isFinite(minPx) ? Math.max(minPx, 1) : 60;
+  const raw = mp / px;
   const pow = Math.pow(10, Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 5, 10]) {
     if (m * pow >= raw) return m * pow;

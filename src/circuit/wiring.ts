@@ -1,5 +1,6 @@
 import type { Circuit, Part, WireColor } from './types';
 import { circuitWires, partKindName, partPins, partPoles, pinPositions } from './parts';
+import { onWireInterior } from './netlist';
 import type { CircuitModel } from './engine';
 import { tr } from '../i18n';
 
@@ -114,18 +115,29 @@ export function wiringList(c: Circuit, model: CircuitModel): WiringRow[] {
   for (const w of wires) {
     // 선 안쪽에 놓인 점(갈림, 단자)에서 토막을 나눈다
     const horiz = w.a[1] === w.b[1];
-    const lo = horiz ? Math.min(w.a[0], w.b[0]) : Math.min(w.a[1], w.b[1]);
-    const hi = horiz ? Math.max(w.a[0], w.b[0]) : Math.max(w.a[1], w.b[1]);
-    const fixed = horiz ? w.a[1] : w.a[0];
-    const cuts = new Set<number>([lo, hi]);
-    for (const [x, y] of nodes) {
-      if (horiz ? y === fixed && x > lo && x < hi : x === fixed && y > lo && y < hi) cuts.add(horiz ? x : y);
-    }
-    const sorted = [...cuts].sort((m, n) => m - n);
-    for (let i = 1; i < sorted.length; i++) {
-      const a: Pt = horiz ? [sorted[i - 1], fixed] : [fixed, sorted[i - 1]];
-      const b: Pt = horiz ? [sorted[i], fixed] : [fixed, sorted[i]];
-      addEdge(a, b, w.color);
+    const vert = w.a[0] === w.b[0];
+    if (horiz || vert) {
+      const lo = horiz ? Math.min(w.a[0], w.b[0]) : Math.min(w.a[1], w.b[1]);
+      const hi = horiz ? Math.max(w.a[0], w.b[0]) : Math.max(w.a[1], w.b[1]);
+      const fixed = horiz ? w.a[1] : w.a[0];
+      const cuts = new Set<number>([lo, hi]);
+      for (const [x, y] of nodes) {
+        if (horiz ? y === fixed && x > lo && x < hi : x === fixed && y > lo && y < hi) cuts.add(horiz ? x : y);
+      }
+      const sorted = [...cuts].sort((m, n) => m - n);
+      for (let i = 1; i < sorted.length; i++) {
+        const a: Pt = horiz ? [sorted[i - 1], fixed] : [fixed, sorted[i - 1]];
+        const b: Pt = horiz ? [sorted[i], fixed] : [fixed, sorted[i]];
+        addEdge(a, b, w.color);
+      }
+    } else {
+      const [ax, ay] = w.a;
+      const dx = w.b[0] - ax;
+      const dy = w.b[1] - ay;
+      const pts: Pt[] = [w.a, w.b];
+      for (const p of nodes) if (onWireInterior(w, p[0], p[1])) pts.push(p);
+      pts.sort((p, q) => (p[0] - ax) * dx + (p[1] - ay) * dy - ((q[0] - ax) * dx + (q[1] - ay) * dy));
+      for (let i = 1; i < pts.length; i++) addEdge(pts[i - 1], pts[i], w.color);
     }
   }
 

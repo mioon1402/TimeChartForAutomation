@@ -884,7 +884,7 @@ export class CircuitSim {
 
   /** 접점 (부품) 이 닫혀 있는가 */
   closed(p: Part): boolean {
-    if (p.type === 'fuse' || p.type === 'fuse3' || p.type === 'r_tb') return true;
+    if (ALWAYS_ON.has(p.type)) return true;
     if (p.type === 'sw_no' && p.sel) return this.selPos(tagKey(p)) === p.sel;
     if (p.type === 'r_prox2' || p.type === 'r_thermo') return this.on(tagKey(p)) !== !!p.ncOut;
     if ((p.type === 'no' || p.type === 'nc') && p.inst13) return !!this.timers.get(tagKey(p))?.coil !== (p.type === 'nc');
@@ -1218,6 +1218,7 @@ export class CircuitSim {
     this.faultAdj ??= conductorGraph(this.m.conductors);
     const src = phaseSources(this.m);
     let tripped = false;
+    const activeTrips = new Set<string>();
     for (const [tag, rf] of this.faults) {
       const d = this.m.faultDev.get(tag)!;
       const earthed = d.pe === null ? !REAL.has(d.part.type) : this.netPole[d.pe] === 'PE' || (this.x2Earthed && this.netPole[d.pe] === 'X2');
@@ -1239,6 +1240,7 @@ export class CircuitSim {
       }
       if (r.trip) {
         const bt = tagKey(r.trip.part);
+        activeTrips.add(bt);
         // 끊는 데 걸리는 시간 동안은 지락 전류가 흐른다 (차트에 보이게). 시작할 때 (boot) 는 바로
         if (this.act.get(bt) !== false && !this.tripAt.has(bt)) {
           if (this.boot) {
@@ -1247,6 +1249,9 @@ export class CircuitSim {
           } else this.tripAt.set(bt, this.t + (r.trip.why === 'rcd' ? 30 : 10));
         }
       }
+    }
+    for (const bt of [...this.tripAt.keys()]) {
+      if (!activeTrips.has(bt)) this.tripAt.delete(bt);
     }
     return tripped;
   }
@@ -1457,8 +1462,8 @@ export class CircuitSim {
       }
       const a = live(nets[0]);
       const b = live(nets[1]);
-      // SSR 입력은 극성이 있다 (3 = +, 4 = -)
-      if (p.type === 'r_ssr' && !(a === '+24V' && b === '0V')) continue;
+      // SSR 입력 · 실물 PLC · HMI 는 직류 극성이 있다 (+24V / 0V)
+      if ((p.type === 'r_ssr' || p.type === 'r_plc' || p.type === 'r_hmi') && !(a === '+24V' && b === '0V')) continue;
       // 직류 전동기는 직류에서만 돈다 (극성으로 방향)
       if (p.type === 'r_dcmotor' && (POLE_SYSTEM[a ?? ''] !== 'dc' || POLE_SYSTEM[b ?? ''] !== 'dc')) continue;
       if (a && b && a !== b && POLE_SYSTEM[a] === POLE_SYSTEM[b]) {
@@ -1703,7 +1708,7 @@ export class CircuitSim {
     // 실물 PLC · HMI: + 에 +24V, − 에 0V (거꾸로면 안 켜짐)
     for (const b of this.m.plcs) {
       if (!b.power) continue;
-      const want = powerBetween(this.netPole[b.power[0]], this.netPole[b.power[1]], true);
+      const want = this.netPole[b.power[0]] === '+24V' && this.netPole[b.power[1]] === '0V';
       if (want !== (this.powered.get(b.part.id) ?? false)) {
         this.powered.set(b.part.id, want);
         if (!want) this.plcOut.set(b.part.id, b.outDev.map(() => false));
@@ -1711,7 +1716,7 @@ export class CircuitSim {
       }
     }
     for (const h of this.m.hmis) {
-      const want = powerBetween(this.netPole[h.plus], this.netPole[h.minus], true);
+      const want = this.netPole[h.plus] === '+24V' && this.netPole[h.minus] === '0V';
       if (want !== (this.powered.get(h.part.id) ?? false)) {
         this.powered.set(h.part.id, want);
         return true;
@@ -2268,7 +2273,10 @@ export class CircuitSim {
         if (remain > 0) pt.ramp = Math.round(remain * 1000) / 1000;
       }
       // 지락 전류는 계단으로 바뀐다 (아날로그 선이 비스듬히 이어지지 않게 바로 앞에 이전 값)
-      if (tr.kind === 'earthA' && tr.last !== null && t > 0.001) tr.points.push({ t: Math.round((t - 0.001) * 1000) / 1000, v: tr.last as number });
+      if (tr.kind === 'earthA' && tr.last !== null && t > 0.001) {
+        const t0 = Math.round((t - 0.001) * 1000) / 1000;
+        if (t0 > (tr.points[tr.points.length - 1]?.t ?? -1)) tr.points.push({ t: t0, v: tr.last as number });
+      }
       tr.points.push(pt);
       if (tr.last !== null) this.lastChangeT = Math.max(this.lastChangeT, t);
       tr.last = key;

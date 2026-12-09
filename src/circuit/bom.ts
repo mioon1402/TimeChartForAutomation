@@ -168,7 +168,7 @@ export function socketText(p: Part): string {
 /** 기기의 품명을 정하는 부품 (코일 > 주회로 > 스위치 > 접점) */
 function mainOf(parts: Part[]): Part {
   const rank = (p: Part) =>
-    p.type === 'coil' || p.type === 'imp' || p.type === 'r_imp' || p.type === 'timer' || p.type === 'cyl' || p.type === 'r_mc' || p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_timer8' || p.type === 'r_tsw' || p.type === 'r_counter' || p.type === 'r_ssr' || p.type === 'r_tc' || p.type === 'r_thermo' || p.type === 'r_flr' || p.type === 'r_soft'
+    p.type === 'coil' || p.type === 'imp' || p.type === 'r_imp' || p.type === 'timer' || p.type === 'cyl' || p.type === 'r_mc' || p.type === 'r_relay8' || p.type === 'r_my2' || p.type === 'r_my4' || p.type === 'r_timer8' || p.type === 'r_tsw' || p.type === 'r_counter' || p.type === 'r_ssr' || p.type === 'r_tc' || p.type === 'r_tc8' || p.type === 'r_tk4' || p.type === 'r_thermo' || p.type === 'r_flr' || p.type === 'r_soft'
       ? 0
       : p.type === 'ol3' || p.type === 'mcb3' || p.type === 'mcb' || p.type === 'r_thr' || p.type === 'r_mcb1' || p.type === 'r_mcb2' || p.type === 'r_mcb3' || p.type === 'r_mcb4' || p.type === 'r_vcb' || p.type === 'r_mpcb'
         ? 1
@@ -616,7 +616,7 @@ export function checkCircuit(c: Circuit, model: CircuitModel = new CircuitModel(
     if (isTempDevice(p) && p.tLoad?.trim() && !model.loadParts.has(normTag(p.tLoad))) {
       out.push({ level: 'error', msg: tr(`${p.tag || 'TC'}: 온도를 바꾸는 부하 ${p.tLoad} 이(가) 회로에 없습니다`, `${p.tag || 'TC'}: load ${p.tLoad} not in the circuit`), partIds: [p.id] });
     }
-    if (p.type === 'r_tc' && typeof p.alarm === 'number' && p.alarm <= tempSetting(p).sv && p.tcMode !== 'cool') {
+    if ((p.type === 'r_tc' || p.type === 'r_tk4') && typeof p.alarm === 'number' && p.alarm <= tempSetting(p).sv && p.tcMode !== 'cool') {
       out.push({ level: 'warn', msg: tr(`${p.tag || 'TC'}: 경보 온도 ${p.alarm}℃ 가 설정 ${tempSetting(p).sv}℃ 이하라 평소 운전에서도 경보가 납니다`, `${p.tag || 'TC'}: alarm ${p.alarm}℃ is not above the set point`), partIds: [p.id] });
     }
     if (p.type === 'cyl') {

@@ -24,27 +24,45 @@ export function parseDeviceComments(text: string, dialect: PlcDialect): Map<stri
   const delim = detectDelimiter(lines);
   const hasDelim = lines.some((l) => l.includes(delim));
   for (const line of lines) {
-    let cells: string[];
-    if (hasDelim && line.includes(delim)) cells = splitCsvLine(line, delim);
-    else if (/\S\s{2,}\S/.test(line)) {
-      // PDF 에서 추출한 표: 넓은 공백이 열 구분
-      cells = line.trim().split(/\s{2,}/);
-    } else {
-      const m = /^\s*(\S+)\s+(.+)$/.exec(line);
-      if (!m) continue;
-      cells = [m[1], m[2].trim()];
+    let cells: string[] = [];
+    const pickDev = (cs: string[]) => {
+      if (dialect === 'ls') {
+        const i = cs.findIndex((c) => isLsDevice(c));
+        if (i >= 0) return i;
+      }
+      if (dialect === 'st') {
+        const i = cs.findIndex((c) => /^%[IQM][XBWDL]?\d+(\.\d+)*$/i.test(c));
+        if (i >= 0) return i;
+      }
+      return cs.findIndex((c) => DEVICE_RE.test(c) && !NOISE_RE.test(c));
+    };
+    let devIdx = -1;
+    if (hasDelim && line.includes(delim)) {
+      const csvCells = splitCsvLine(line, delim).map((c) => c.replace(/^"|"$/g, '').trim());
+      devIdx = pickDev(csvCells);
+      if (devIdx >= 0) cells = csvCells;
     }
-    cells = cells.map((c) => c.replace(/^"|"$/g, '').trim());
-    // LS: 변수 이름이 X10, Y0 처럼 주소 모양이어도 실제 디바이스(P00008 …) 열을 고른다
-    let devIdx = dialect === 'ls' ? cells.findIndex((c) => isLsDevice(c)) : -1;
-    if (devIdx < 0) devIdx = cells.findIndex((c) => DEVICE_RE.test(c) && !NOISE_RE.test(c));
-    if (devIdx < 0) continue;
+    if (devIdx < 0) {
+      if (/\S\s{2,}\S/.test(line)) {
+        // PDF 에서 추출한 표: 넓은 공백이 열 구분
+        cells = line.trim().split(/\s{2,}/).map((c) => c.replace(/^"|"$/g, '').trim());
+      } else {
+        const m = /^\s*(\S+)\s+(.+)$/.exec(line);
+        if (!m) continue;
+        cells = [m[1], m[2].trim()].map((c) => c.replace(/^"|"$/g, '').trim());
+      }
+      devIdx = pickDev(cells);
+      if (devIdx < 0) continue;
+    }
     const dev = normDevice(cells[devIdx], dialect === 'st' ? 'st' : dialect);
     const cand = (c: string, i: number) => i !== devIdx && c && !NOISE_RE.test(c) && !DEVICE_RE.test(c);
     const after = cells.map((c, i) => ({ c, i })).filter(({ c, i }) => i > devIdx && cand(c, i));
     const before = cells.map((c, i) => ({ c, i })).filter(({ c, i }) => i < devIdx && cand(c, i));
     const named = before.filter(({ c }) => !AUTO_NAME_RE.test(c));
-    const comment = cleanComment(after.length ? after[after.length - 1].c : named.length ? named[0].c : '');
+    let rawComment = after.length ? after[after.length - 1].c : named.length ? named[0].c : '';
+    // 2열("Y0","SOL1" 또는 "Y0 SOL1")에서는 두 번째 열이 기기 기호처럼 보여도 설명으로 인정
+    if (!rawComment && cells.length === 2 && devIdx === 0 && cells[1] && !NOISE_RE.test(cells[1])) rawComment = cells[1];
+    const comment = cleanComment(rawComment);
     if (comment && !out.has(dev)) out.set(dev, comment);
     // ST: 변수 이름으로도 조회 가능하게
     if (dialect === 'st' && named.length && comment) out.set(named[0].c.toUpperCase(), comment);

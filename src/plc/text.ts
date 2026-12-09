@@ -63,27 +63,32 @@ export function tokenizeMnemonic(text: string): SourceLine[] {
       s = s.slice(end + 2);
       inBlock = false;
     }
-    const bs = s.indexOf('(*');
-    if (bs >= 0) {
+    for (;;) {
+      const bs = s.indexOf('(*');
+      const sl = s.indexOf('//');
+      const sc = s.indexOf(';');
+      const first = Math.min(bs < 0 ? Infinity : bs, sl < 0 ? Infinity : sl, sc < 0 ? Infinity : sc);
+      if (first === Infinity) break;
+      if (first === sl) {
+        comment = s.slice(sl + 2).trim() || comment;
+        s = s.slice(0, sl);
+        break;
+      }
+      if (first === sc) {
+        comment = s.slice(sc + 1).trim() || comment;
+        s = s.slice(0, sc);
+        break;
+      }
       const be = s.indexOf('*)', bs + 2);
       if (be >= 0) {
-        comment = s.slice(bs + 2, be).trim();
-        s = s.slice(0, bs) + s.slice(be + 2);
+        comment = s.slice(bs + 2, be).trim() || comment;
+        s = s.slice(0, bs) + ' ' + s.slice(be + 2);
       } else {
-        comment = s.slice(bs + 2).trim();
+        comment = s.slice(bs + 2).trim() || comment;
         s = s.slice(0, bs);
         inBlock = true;
+        break;
       }
-    }
-    const sl = s.indexOf('//');
-    if (sl >= 0) {
-      comment = s.slice(sl + 2).trim() || comment;
-      s = s.slice(0, sl);
-    }
-    const sc = s.indexOf(';');
-    if (sc >= 0) {
-      comment = s.slice(sc + 1).trim() || comment;
-      s = s.slice(0, sc);
     }
     const tokens = s
       .replace(/,/g, ' ')

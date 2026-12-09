@@ -13,6 +13,8 @@ export interface PlcRuntime {
   valueType(d: string): 'bit' | 'word';
   scan(t: number, scanIndex: number): void;
   warnings: string[];
+  /** 무한 루프 한도 초과 등으로 시뮬레이션을 중단해야 할 때 true */
+  aborted?: boolean;
 }
 
 export interface TimerState {
@@ -30,7 +32,7 @@ export interface TimerState {
 }
 
 export function newTimer(kind: TimerState['kind'], baseMs = 100): TimerState {
-  return { kind, since: 0, acc: 0, q: false, running: false, prevIn: false, lastT: 0, presetMs: 0, baseMs };
+  return { kind, since: 0, acc: 0, q: false, running: false, prevIn: false, lastT: 0, presetMs: 0, baseMs: Math.max(baseMs, 0.001) };
 }
 
 /** 타이머 1회 평가 (스캔 시각 t) */
@@ -70,7 +72,7 @@ export function runTimer(st: TimerState, input: boolean, presetMs: number, t: nu
       break;
     case 'TMR': // 적산 타이머 (RST 로만 리셋)
       if (input && st.prevIn) st.acc += t - st.lastT;
-      st.q = st.acc >= presetMs - 1e-9;
+      if (input && st.acc >= presetMs - 1e-9) st.q = true;
       st.running = input && !st.q;
       break;
     case 'SS': // 지멘스 적산 온딜레이 (상승 시 시작, R 로만 리셋)
@@ -196,15 +198,16 @@ export class Memory {
   }
 }
 
-/** 디바이스 범위 전개 (ZRST M0 M10 → M0..M10) */
+/** 디바이스 범위 전개 (ZRST M0 M10 → M0..M10, LS ZRST M00001 M00008 → M00001..M00008) */
 function expandRange(a: string, b: string): string[] {
   const ma = /^([A-Z]+)(\d+)$/.exec(a);
   const mb = /^([A-Z]+)(\d+)$/.exec(b);
   if (!ma || !mb || ma[1] !== mb[1]) return [a, b];
   const s = parseInt(ma[2], 10);
   const e = parseInt(mb[2], 10);
+  const pad = ma[2].startsWith('0') || mb[2].startsWith('0') ? Math.max(ma[2].length, mb[2].length) : 0;
   const out: string[] = [];
-  for (let i = Math.min(s, e); i <= Math.max(s, e) && out.length < 4096; i++) out.push(ma[1] + i);
+  for (let i = Math.min(s, e); i <= Math.max(s, e) && out.length < 4096; i++) out.push(ma[1] + (pad ? String(i).padStart(pad, '0') : i));
   return out;
 }
 
@@ -218,6 +221,7 @@ export class IlRuntime implements PlcRuntime {
   edgeMem = new Map<number, boolean>();
   stlWasActive = new Map<number, boolean>();
   warnings: string[] = [];
+  aborted = false;
   private warned = new Set<string>();
   private t = 0;
 
@@ -271,20 +275,21 @@ export class IlRuntime implements PlcRuntime {
   }
 
   readWord(d: string): number {
+    if (!d) return 0;
     const c = constValue(d);
     if (c) return c.value;
     if (isTimerDevice(d, this.dialect)) {
       const st = this.timers.get(d);
-      return st ? Math.floor(timerElapsed(st, this.t) / st.baseMs) : 0;
+      return st ? Math.floor(timerElapsed(st, this.t) / Math.max(st.baseMs, 0.001)) : 0;
     }
     if (isCounterDevice(d, this.dialect)) return this.counters.get(d)?.cv ?? 0;
     return this.mem.getWord(d);
   }
 
   private timerBaseFor(d: string, ins: Instr): number {
-    if (ins.timerBase) return ins.timerBase;
-    if (this.dialect === 'mitsubishi') return mitsubishiTimerBase(d, this.settings.mitsubishiSeries, this.settings.timerBase);
-    return this.settings.timerBase;
+    if (ins.timerBase && ins.timerBase > 0) return ins.timerBase;
+    const base = this.dialect === 'mitsubishi' ? mitsubishiTimerBase(d, this.settings.mitsubishiSeries, this.settings.timerBase) : this.settings.timerBase;
+    return Number.isFinite(base) && base > 0 ? base : 100;
   }
 
   private presetMs(arg: string | undefined, base: number): number {
@@ -321,6 +326,7 @@ export class IlRuntime implements PlcRuntime {
     for (let pc = 0; pc < ins.length; pc++) {
       if (++guard > 200000) {
         this.warn('스캔당 명령 실행 한도 초과 (무한 점프 의심)');
+        this.aborted = true;
         break;
       }
       const I = ins[pc];
@@ -441,11 +447,11 @@ export class IlRuntime implements PlcRuntime {
         case 'CTD': {
           const d = I.args[0];
           const preset = this.readWord(I.args[1]);
+          if (op === 'CTD') this.ctd.add(d);
           let c = this.counters.get(d);
           if (!c) {
             c = { cv: op === 'CTD' ? preset : 0, q: false, prevIn: false, preset, init: true };
             this.counters.set(d, c);
-            if (op === 'CTD') this.ctd.add(d);
           }
           c.preset = preset;
           const input = enabled() && acc;
@@ -465,6 +471,8 @@ export class IlRuntime implements PlcRuntime {
         case 'SUB':
         case 'MUL':
         case 'DIV':
+        case 'BSET':
+        case 'BRST':
         case 'ZRST':
         case 'FMOV': {
           let run = enabled() && acc;
@@ -542,12 +550,19 @@ export class IlRuntime implements PlcRuntime {
   }
 
   private writeWordDest(d: string, v: number) {
-    if (isTimerDevice(d, this.dialect) || isCounterDevice(d, this.dialect)) {
-      const c = this.counters.get(d);
-      if (c) c.cv = v;
+    if (!d) return;
+    const tv = Number.isFinite(v) ? Math.trunc(v) : 0;
+    if (isCounterDevice(d, this.dialect)) {
+      let c = this.counters.get(d);
+      if (!c) {
+        c = { cv: 0, q: false, prevIn: false, preset: 0, init: true };
+        this.counters.set(d, c);
+      }
+      c.cv = tv;
       return;
     }
-    this.mem.setWord(d, Math.trunc(v));
+    if (isTimerDevice(d, this.dialect)) return;
+    this.mem.setWord(d, tv);
   }
 
   private execWord(I: Instr) {
@@ -555,7 +570,7 @@ export class IlRuntime implements PlcRuntime {
     const r = (i: number) => this.readWord(a[i]);
     switch (I.op) {
       case 'MOV':
-        this.writeWordDest(a[1], r(0));
+        if (a[1]) this.writeWordDest(a[1], r(0));
         break;
       case 'INC':
         this.writeWordDest(a[0], r(0) + 1);
@@ -569,9 +584,19 @@ export class IlRuntime implements PlcRuntime {
       case 'DIV': {
         // 3 오퍼랜드: S1 S2 D, 2 오퍼랜드: S D (D = D op S)
         const [x, y, dest] = a.length >= 3 ? [r(0), r(1), a[2]] : [r(1), r(0), a[1]];
+        if (!dest) break;
         const v = I.op === 'ADD' ? x + y : I.op === 'SUB' ? x - y : I.op === 'MUL' ? x * y : y === 0 ? 0 : Math.trunc(x / y);
         if (I.op === 'DIV' && y === 0) this.warn('0 으로 나누기');
         this.writeWordDest(dest, v);
+        break;
+      }
+      case 'BSET':
+      case 'BRST': {
+        const bit = Math.trunc(r(1));
+        if (bit >= 0 && bit < 32) {
+          const cur = Math.trunc(r(0));
+          this.writeWordDest(a[0], I.op === 'BSET' ? cur | (1 << bit) : cur & ~(1 << bit));
+        }
         break;
       }
       case 'ZRST':
@@ -583,7 +608,7 @@ export class IlRuntime implements PlcRuntime {
           } else if (isCounterDevice(d, this.dialect)) {
             const c = this.counters.get(d);
             if (c) {
-              c.cv = 0;
+              c.cv = this.isCtd(d) ? c.preset : 0;
               c.q = false;
             }
           } else this.mem.setBit(d, false);
@@ -593,7 +618,11 @@ export class IlRuntime implements PlcRuntime {
         const v = r(0);
         const m = /^([A-Z]+)(\d+)$/.exec(a[1] ?? '');
         const n = r(2);
-        if (m) for (let i = 0; i < Math.min(n, 4096); i++) this.mem.setWord(m[1] + (parseInt(m[2], 10) + i), v);
+        if (m) {
+          const base = parseInt(m[2], 10);
+          const pad = m[2].startsWith('0') ? m[2].length : 0;
+          for (let i = 0; i < Math.min(n, 4096); i++) this.mem.setWord(m[1] + (pad ? String(base + i).padStart(pad, '0') : base + i), v);
+        }
         break;
       }
     }
@@ -609,6 +638,7 @@ export class StlRuntime implements PlcRuntime {
   counters = new Map<string, CounterState & { prevCu: boolean; prevCd: boolean; prevS: boolean }>();
   edgeMem = new Map<number, boolean>();
   warnings: string[] = [];
+  aborted = false;
   private warned = new Set<string>();
   private t = 0;
 
@@ -648,6 +678,7 @@ export class StlRuntime implements PlcRuntime {
   }
 
   readWord(d: string): number {
+    if (!d) return 0;
     const c = constValue(d);
     if (c) return c.value;
     if (/^T\d+$/.test(d)) {
@@ -708,6 +739,7 @@ export class StlRuntime implements PlcRuntime {
     for (let pc = 0; pc < ins.length; pc++) {
       if (++guard > 200000) {
         this.warn('스캔당 명령 실행 한도 초과 (무한 점프 의심)');
+        this.aborted = true;
         break;
       }
       const I = ins[pc];

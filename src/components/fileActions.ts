@@ -178,10 +178,14 @@ export async function exportCircuitImage(kind: 'png' | 'svg') {
     g().toast(tr('회로도가 비어 있습니다', 'The circuit is empty'), 'warn');
     return;
   }
-  const svg = circuitSvgString(c);
-  const name = `${base()}_${tr('회로도', 'circuit')}`;
-  if (kind === 'svg') downloadBlob(`${name}.svg`, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
-  else downloadBlob(`${name}.png`, await svgToPngBlob(svg, 2));
+  try {
+    const svg = circuitSvgString(c);
+    const name = `${base()}_${tr('회로도', 'circuit')}`;
+    if (kind === 'svg') downloadBlob(`${name}.svg`, new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+    else downloadBlob(`${name}.png`, await svgToPngBlob(svg, 2));
+  } catch (e) {
+    g().toast(tr(`회로도 내보내기 실패: ${(e as Error).message}`, `Circuit export failed: ${(e as Error).message}`), 'error');
+  }
 }
 
 export function duplicateSheet() {
@@ -283,18 +287,21 @@ function placeImported(p: Project, fileName = '') {
   if (s.sheets.length > 1) {
     s.addSheet(p);
     s.toast(tr(`"${sheetName(p)}" 을(를) 새 차트로 추가했습니다`, `Added "${sheetName(p)}" as a new chart`), 'info');
-  } else s.loadProject(p, fileName);
+  } else {
+    handle = null;
+    s.loadProject(p, fileName);
+  }
 }
 
 /** 파일 내용으로 형식을 판별하여 불러오기 */
-export function loadFromText(name: string, text: string): boolean {
+function loadFromTextKind(name: string, text: string): 'native' | 'import' | false {
   const s = g();
   try {
     if (/\.tct$/i.test(name)) {
       const r = parseDsl(text);
       if (r.errors.length) s.toast(tr(`텍스트 오류 ${r.errors.length}건 (줄 ${r.errors[0].line}: ${r.errors[0].message})`, `${r.errors.length} text errors`), 'warn');
       placeImported(r.project, name);
-      return true;
+      return 'import';
     }
     if (/\.csv$|\.tsv$/i.test(name)) {
       const r = importCsvLog(text);
@@ -302,7 +309,7 @@ export function loadFromText(name: string, text: string): boolean {
       placeImported(r.project);
       r.warnings.forEach((w) => s.toast(w, 'warn'));
       s.toast(tr(`CSV 로그 ${r.project.signals.length}개 신호를 가져왔습니다`, `Imported ${r.project.signals.length} signals from CSV`), 'ok');
-      return true;
+      return 'import';
     }
     let data: unknown;
     try {
@@ -313,22 +320,27 @@ export function loadFromText(name: string, text: string): boolean {
     const o = data as Record<string, unknown>;
     if (o && (o.format === 'timechart-studio' || isBookJson(o))) {
       const doc = migrateDocument(o);
+      handle = null;
       s.loadDocument(doc, name);
       s.toast(doc.sheets.length > 1 ? tr(`${name} 을(를) 열었습니다 (차트 ${doc.sheets.length}장)`, `Opened ${name} (${doc.sheets.length} charts)`) : tr(`${name} 을(를) 열었습니다`, `Opened ${name}`), 'ok');
-      return true;
+      return 'native';
     }
     if (o && Array.isArray(o.signal)) {
       const r = importWaveDrom(text, s.project.settings.grid || 100);
       placeImported(r.project);
       r.warnings.forEach((w) => s.toast(w, 'warn'));
       s.toast(tr('WaveDrom 파형을 가져왔습니다', 'Imported WaveDrom'), 'ok');
-      return true;
+      return 'import';
     }
     throw new Error(tr('알 수 없는 파일 형식입니다', 'Unknown file format'));
   } catch (e) {
     s.toast(`${name}: ${(e as Error).message}`, 'error');
     return false;
   }
+}
+
+export function loadFromText(name: string, text: string): boolean {
+  return loadFromTextKind(name, text) !== false;
 }
 
 export async function openProject() {
@@ -340,17 +352,15 @@ export async function openProject() {
         types: [{ description: 'TimeChart', accept: { 'application/json': ['.tchart', '.json'], 'text/plain': ['.tct', '.csv', '.txt'] } }],
       });
       const f = await h.getFile();
-      if (loadFromText(f.name, await readTextSmart(f)) && /\.(tchart|json)$/i.test(f.name)) handle = h as unknown as FileHandle;
+      const loaded = loadFromTextKind(f.name, await readTextSmart(f));
+      if (loaded === 'native' && /\.(tchart|json)$/i.test(f.name)) handle = h as unknown as FileHandle;
       return;
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
     }
   }
   const f = await openTextFile('.tchart,.json,.tct,.csv,.txt');
-  if (f) {
-    handle = null;
-    loadFromText(f.name, f.text);
-  }
+  if (f && loadFromText(f.name, f.text)) handle = null;
 }
 
 export async function importFile(accept: string) {

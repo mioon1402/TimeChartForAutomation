@@ -30,10 +30,13 @@ function flatten(items: unknown[], group: string, out: { sig: WdSignal; group: s
 
 /** WaveDrom wave 문자열 → 파형 */
 export function waveToPoints(sig: WdSignal, tick: number): { kind: SignalKind; points: WavePoint[]; clockPeriod?: number } {
-  const wave = (sig.wave ?? '').replace(/\s/g, '');
-  const period = (sig.period ?? 1) * tick;
-  const phase = (sig.phase ?? 0) * tick;
-  const data = Array.isArray(sig.data) ? sig.data : typeof sig.data === 'string' ? sig.data.split(/\s+/) : [];
+  const safeTick = Number.isFinite(tick) && tick > 0 ? tick : 100;
+  const wave = (typeof sig.wave === 'string' ? sig.wave : '').replace(/\s/g, '');
+  const periodMul = typeof sig.period === 'number' && Number.isFinite(sig.period) && sig.period > 0 ? sig.period : 1;
+  const phaseMul = typeof sig.phase === 'number' && Number.isFinite(sig.phase) ? sig.phase : 0;
+  const period = periodMul * safeTick;
+  const phase = phaseMul * safeTick;
+  const data = Array.isArray(sig.data) ? sig.data.map((d) => String(d ?? '')) : typeof sig.data === 'string' ? (sig.data.trim() ? sig.data.trim().split(/\s+/) : []) : [];
   const chars = [...wave].filter((c) => c !== '|');
   const isClockOnly = chars.length > 0 && chars.every((c) => CLOCK_CHARS.has(c) || c === '.') && CLOCK_CHARS.has(chars[0]);
   const isBus = chars.some((c) => DATA_CHARS.has(c));
@@ -80,6 +83,7 @@ export interface WaveDromImportResult {
 
 /** WaveDrom 소스 → 프로젝트 */
 export function importWaveDrom(src: string, tick = 100): WaveDromImportResult {
+  const safeTick = Number.isFinite(tick) && tick > 0 ? tick : 100;
   const warnings: string[] = [];
   const raw = parseLooseJson(src) as { signal?: unknown[]; head?: { text?: unknown }; edge?: string[] };
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.signal)) throw new Error('WaveDrom 형식이 아닙니다 ("signal" 배열 없음)');
@@ -89,11 +93,13 @@ export function importWaveDrom(src: string, tick = 100): WaveDromImportResult {
   let maxLen = 0;
   const nodes = new Map<string, { signalId: string; t: number }>();
   project.signals = flat.map(({ sig, group }, i) => {
-    const { kind, points, clockPeriod } = waveToPoints(sig, tick);
-    const len = [...(sig.wave ?? '')].filter((c) => c !== '|').length * (sig.period ?? 1);
+    const { kind, points, clockPeriod } = waveToPoints(sig, safeTick);
+    const waveStr = typeof sig.wave === 'string' ? sig.wave : '';
+    const periodMul = typeof sig.period === 'number' && Number.isFinite(sig.period) && sig.period > 0 ? sig.period : 1;
+    const len = [...waveStr].filter((c) => c !== '|').length * periodMul;
     maxLen = Math.max(maxLen, len);
     const s: Signal = createSignal({
-      name: sig.name ?? `signal${i + 1}`,
+      name: typeof sig.name === 'string' ? sig.name : `signal${i + 1}`,
       kind,
       role: 'other',
       color: PALETTE[i % PALETTE.length],
@@ -101,14 +107,14 @@ export function importWaveDrom(src: string, tick = 100): WaveDromImportResult {
       group: group || undefined,
     });
     if (kind === 'clock') s.clockPeriod = clockPeriod;
-    if (sig.node) {
+    if (typeof sig.node === 'string' && sig.node) {
       [...sig.node].forEach((ch, k) => {
-        if (ch !== '.' && ch !== ' ') nodes.set(ch, { signalId: s.id, t: k * (sig.period ?? 1) * tick });
+        if (ch !== '.' && ch !== ' ') nodes.set(ch, { signalId: s.id, t: k * periodMul * safeTick });
       });
     }
     return s;
   });
-  project.settings = { ...project.settings, duration: Math.max(maxLen * tick, tick), grid: tick };
+  project.settings = { ...project.settings, duration: Math.max(maxLen * safeTick, safeTick), grid: safeTick };
   const head = raw.head?.text;
   if (typeof head === 'string') project.meta.title = head;
   else if (Array.isArray(head)) project.meta.title = head.filter((x) => typeof x === 'string').join(' ');
@@ -140,9 +146,12 @@ export function importWaveDrom(src: string, tick = 100): WaveDromImportResult {
 /** 프로젝트 → WaveDrom JSON (tick 단위로 샘플링) */
 export function exportWaveDrom(project: Project, tick = project.settings.grid): { source: string; warnings: string[] } {
   const warnings: string[] = [];
-  const d = project.settings.duration;
-  const n = Math.max(1, Math.ceil(d / tick - 1e-9));
-  if (n > 400) warnings.push(`틱 수가 ${n}개로 많습니다. 그리드를 늘리면 WaveDrom 에서 보기 좋습니다.`);
+  const d = Number.isFinite(project.settings.duration) && project.settings.duration > 0 ? project.settings.duration : 1000;
+  const safeTick = Number.isFinite(tick) && tick > 0 ? tick : Math.max(d / 20, 1);
+  const rawN = Math.max(1, Math.ceil(d / safeTick - 1e-9));
+  const n = Math.min(rawN, 5000);
+  if (rawN > 5000) warnings.push(`틱 수가 너무 많아 5,000틱까지만 내보냈습니다.`);
+  else if (n > 400) warnings.push(`틱 수가 ${n}개로 많습니다. 그리드를 늘리면 WaveDrom 에서 보기 좋습니다.`);
   const visible = project.signals.filter((s) => !s.hidden);
   const letters = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const nodeMap = new Map<string, string[]>(); // signalId → node 문자열 배열
@@ -150,7 +159,7 @@ export function exportWaveDrom(project: Project, tick = project.settings.grid): 
   let li = 0;
   const nodeAt = (signalId: string, t: number): string | null => {
     if (li >= letters.length) return null;
-    const idx = Math.min(n - 1, Math.max(0, Math.round(t / tick)));
+    const idx = Math.min(n - 1, Math.max(0, Math.round(t / safeTick)));
     let arr = nodeMap.get(signalId);
     if (!arr) {
       arr = Array(n).fill('.');
@@ -170,19 +179,20 @@ export function exportWaveDrom(project: Project, tick = project.settings.grid): 
   const toWd = (s: Signal): WdSignal => {
     const label = s.address ? `${s.name} (${s.address})` : s.name;
     if (s.kind === 'clock') {
-      const per = (s.clockPeriod ?? tick) / tick;
-      const cycles = Math.max(1, Math.round(d / (s.clockPeriod ?? tick)));
+      const cp = s.clockPeriod && Number.isFinite(s.clockPeriod) && s.clockPeriod > 0 ? s.clockPeriod : safeTick;
+      const per = cp / safeTick;
+      const cycles = Math.min(5000, Math.max(1, Math.round(d / cp)));
       const out: WdSignal = { name: label, wave: 'p' + '.'.repeat(cycles - 1) };
       if (per !== 1) out.period = per;
       return out;
     }
     const pts = effectivePoints(s, d);
-    for (const p of pts) if (Math.abs(p.t / tick - Math.round(p.t / tick)) > 1e-6) misaligned++;
+    for (const p of pts) if (Math.abs(p.t / safeTick - Math.round(p.t / safeTick)) > 1e-6) misaligned++;
     let wave = '';
     const data: string[] = [];
     let prev: string | null = null;
     for (let i = 0; i < n; i++) {
-      const t = i * tick;
+      const t = i * safeTick;
       const v = valueAt(pts, t + 1e-6, s.kind);
       let key: string;
       let ch: string;
@@ -194,7 +204,7 @@ export function exportWaveDrom(project: Project, tick = project.settings.grid): 
         key = `=${sv}`;
         ch = sv === 'x' ? 'x' : sv === 'z' ? 'z' : '=';
         // 버스 값 변화 경계를 보존
-        const idx = pts.findIndex((p) => p.t > t - tick + 1e-6 && p.t <= t + 1e-6 && p.t > 0);
+        const idx = pts.findIndex((p) => p.t > t - safeTick + 1e-6 && p.t <= t + 1e-6 && p.t > 0);
         if (idx >= 0 && prev === key && i > 0) prev = null;
       }
       if (key === prev) wave += '.';

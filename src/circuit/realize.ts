@@ -693,6 +693,7 @@ export function routeAll(devs: RouteDev[], colorOf: (net: number) => WireColor |
   const W = Math.ceil(x1) + M - gx0 + 1;
   const H = Math.ceil(y1) + M - gy0 + 1;
   const N = W * H;
+  if (W <= 0 || H <= 0 || N > 250_000) return { wires, failed: devs.length, length: 0 };
   const at = (x: number, y: number) => (y - gy0) * W + (x - gx0);
   const ptOf = (i: number): [number, number] => [(i % W) + gx0, Math.floor(i / W) + gy0];
 
@@ -724,8 +725,18 @@ export function routeAll(devs: RouteDev[], colorOf: (net: number) => WireColor |
   let length = 0;
   // 단자가 많고 넓게 퍼진 넷 (전원) 부터
   const spread = (ks: number[]) => {
-    const ps = ks.map(ptOf);
-    return Math.max(...ps.map((p) => p[0])) - Math.min(...ps.map((p) => p[0])) + Math.max(...ps.map((p) => p[1])) - Math.min(...ps.map((p) => p[1]));
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const k of ks) {
+      const [px, py] = ptOf(k);
+      if (px < minX) minX = px;
+      if (px > maxX) maxX = px;
+      if (py < minY) minY = py;
+      if (py > maxY) maxY = py;
+    }
+    return maxX - minX + maxY - minY;
   };
   const order = [...netPins].filter(([, ks]) => ks.length > 1).sort((a, b) => b[1].length - a[1].length || spread(b[1]) - spread(a[1]));
 
@@ -795,11 +806,11 @@ export function routeAll(devs: RouteDev[], colorOf: (net: number) => WireColor |
       const s = v % S;
       const cost = Math.floor(v / S);
       if (cost > dist[s]) continue;
-      const k = s >> 2;
+      const k = Math.floor(s / 4);
       const d = s & 3;
       if (isGoal(k)) {
         const path: number[] = [];
-        for (let t = s; t >= 0; t = prev[t]) path.push(t >> 2);
+        for (let t = s; t >= 0; t = prev[t]) path.push(Math.floor(t / 4));
         path.push(start);
         return path.reverse();
       }

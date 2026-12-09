@@ -71,7 +71,8 @@ function writeCounts(instrs: Instr[]): Map<string, number> {
 export function resolveAliases(instrs: Instr[], dialect: PlcDialect): Map<string, Alias> {
   const rungs = findCopyRungs(instrs);
   const writes = writeCounts(instrs);
-  const alwaysOn = (d: string) => specialBit(d, dialect, 5, 0) === true && specialBit(d, dialect, 0, 0) === true;
+  // t = 31555 ms 는 모든 클럭 특수 릴레이(10ms~60s)가 OFF 인 시각
+  const alwaysOn = (d: string) => specialBit(d, dialect, 5, 31555) === true && specialBit(d, dialect, 0, 0) === true;
 
   // 항상 ON 인 릴레이: 항상 ON 플래그만 복사한 코일 (반복해서 전파)
   const constOn = new Set<string>();
@@ -108,6 +109,7 @@ export function resolveAliases(instrs: Instr[], dialect: PlcDialect): Map<string
       if (step.neg) invert = !invert;
       cur = step.src;
     }
+    if (seen.has(cur)) continue;
     out.set(d, { source: cur, invert, chain });
   }
   return out;

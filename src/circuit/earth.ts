@@ -75,7 +75,8 @@ export const idnOf = (p: Part) => (p.idn && p.idn > 0 ? p.idn : 30) / 1000;
 function ampsOf(p: Part): number {
   if (p.amps && p.amps > 0) return p.amps;
   const m = /(\d+(?:\.\d+)?)\s*A\b/i.exec(p.spec ?? '');
-  return m ? Number(m[1]) : 20;
+  const v = m ? Number(m[1]) : 0;
+  return v > 0 ? v : 20;
 }
 
 /** 순시 트립 전류: 정격의 10 배 (C 형 특성의 위쪽 끝) */

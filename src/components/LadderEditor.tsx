@@ -52,17 +52,22 @@ export function LadderEditor({
   const boxRef = useRef<HTMLDivElement>(null);
   const cols = ladder.cols;
   // 보기만 할 때는 쓰인 칸까지만 그리고 출력을 바로 옆에 (좁은 곳의 모니터)
-  const drawCols = readOnly
-    ? Math.max(
-        1,
-        ...ladder.rungs.flatMap((r) => [
-          ...Object.entries(r.cells)
-            .filter(([, c]) => c.k !== 'h')
-            .map(([k]) => Number(k.split(',')[1]) + 1),
-          ...r.vl.map((v) => Number(v.split(',')[1])),
-        ]),
-      )
-    : cols;
+  let drawCols = cols;
+  if (readOnly) {
+    drawCols = 1;
+    for (const r of ladder.rungs) {
+      for (const [k, c] of Object.entries(r.cells)) {
+        if (c.k !== 'h') {
+          const v = Number(k.split(',')[1]) + 1;
+          if (v > drawCols) drawCols = v;
+        }
+      }
+      for (const v of r.vl) {
+        const n = Number(v.split(',')[1]);
+        if (n > drawCols) drawCols = n;
+      }
+    }
+  }
   const rung = sel ? ladder.rungs[sel.rung] : null;
   const cell = sel && rung && sel.col < cols ? rung.cells[`${sel.row},${sel.col}`] : undefined;
   const out = sel && rung && sel.col === cols ? rung.outs[String(sel.row)] : undefined;
@@ -84,8 +89,12 @@ export function LadderEditor({
   const bad = new Set((errors ?? []).map((e) => e.rung));
 
   useEffect(() => {
-    if (sel && sel.rung >= ladder.rungs.length) setSel({ rung: ladder.rungs.length - 1, row: 0, col: 0 });
-    else if (sel && rung && sel.row >= rung.rows) setSel({ ...sel, row: rung.rows - 1 });
+    if (!ladder.rungs.length) {
+      if (sel !== null) setSel(null);
+      return;
+    }
+    if (sel && (sel.rung < 0 || sel.rung >= ladder.rungs.length)) setSel({ rung: ladder.rungs.length - 1, row: 0, col: 0 });
+    else if (sel && rung && (sel.row < 0 || sel.row >= rung.rows)) setSel({ ...sel, row: Math.max(0, rung.rows - 1) });
   }, [ladder, sel, rung]);
 
   const focusDev = () => {
@@ -123,20 +132,24 @@ export function LadderEditor({
   };
   const move = (dr: number, dc: number) => {
     typingBuf.current = null;
-    if (!sel) return;
+    if (!sel || !ladder.rungs.length) return;
     let { rung: ri, row, col } = sel;
+    if (ri < 0 || ri >= ladder.rungs.length) {
+      setSel({ rung: 0, row: 0, col: 0 });
+      return;
+    }
     col = Math.max(0, Math.min(cols, col + dc));
     row += dr;
     if (row < 0) {
       if (ri > 0) {
         ri--;
-        row = ladder.rungs[ri].rows - 1;
+        row = Math.max(0, ladder.rungs[ri].rows - 1);
       } else row = 0;
     } else if (row >= ladder.rungs[ri].rows) {
       if (ri < ladder.rungs.length - 1) {
         ri++;
         row = 0;
-      } else row = ladder.rungs[ri].rows - 1;
+      } else row = Math.max(0, ladder.rungs[ri].rows - 1);
     }
     setSel({ rung: ri, row, col });
   };
